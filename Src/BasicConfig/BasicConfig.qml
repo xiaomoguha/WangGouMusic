@@ -167,6 +167,33 @@ QtObject {
         ws.addSongsToTogether(songs)
     }
 
+    // 整单入队并播放：队列一次建完。页面里不要 clearPlaylist + 循环 addSong ——
+    // addSong 每首都写一次播放列表缓存、刷新一次队列模型、发一次 playlistUpdated，
+    // 上千首的歌单会卡住好几秒；这里只各做一次。
+    // pm 由调用方传入（同 togetherAddSongs 的 ws：单例不保证能拿到上下文属性）。
+    // songs：JS 数组，或带 count/get(i) 的歌曲模型（字段名不限，C++ 统一映射）。
+    // sourceId/sourceTotal：传了就「先播已加载的部分，剩下的边播边加载」（同双击切歌单）。
+    // 返回 false = 没有可播的歌（调用方据此决定要不要弹提示）。
+    function playSongsAtOnce(pm, songs, startIndex, sourceId, sourceTotal) {
+        if (!pm || !songs)
+            return false
+        var batch = []
+        if (songs.length !== undefined) {
+            batch = songs
+        } else {
+            for (var i = 0; i < songs.count; ++i) {
+                var s = songs.get(i)
+                if (s)
+                    batch.push(s)
+            }
+        }
+        if (batch.length === 0)
+            return false
+        pm.playPlaylistFromSource(sourceId || "", sourceTotal > 0 ? sourceTotal : batch.length,
+                                  startIndex || 0, batch)
+        return true
+    }
+
     // 把封面主色按 alpha 混入不透明底色，得到该位置的最终不透明色。
     function mixTint(hex, baseColor, alpha) {
         if (typeof hex !== "string" || hex.length < 7 || hex.charAt(0) !== "#")

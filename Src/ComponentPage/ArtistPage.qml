@@ -265,19 +265,7 @@ Item {
                                     BasicConfig.togetherAddSongs(websocket, artistManager.songsModel)
                                     return
                                 }
-                                playlistmanager.clearPlaylist()
-                                for (var i = 0; i < artistManager.songsModel.count; i++) {
-                                    var s = artistManager.songsModel.get(i)
-                                    playlistmanager.addSong({
-                                        "songname": s.songname,
-                                        "songhash": s.songhash,
-                                        "singername": s.singername,
-                                        "union_cover": s.union_cover,
-                                        "album_name": s.album_name,
-                                        "duration": s.duration
-                                    })
-                                }
-                                playlistmanager.playSongbyindex(0)
+                                BasicConfig.playSongsAtOnce(playlistmanager, artistManager.songsModel, 0)
                                 BasicConfig.emitSongAdded("正在播放: " + (artistManager.artist ? artistManager.artist.name : artistName))
                             }
                         }

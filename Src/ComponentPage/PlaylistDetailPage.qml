@@ -295,19 +295,7 @@ Item {
                     _pendingPlayAll = false
                     var songs = recommendation.playlistTracksModel
                     if (songs.count > 0) {
-                        playlistmanager.clearPlaylist()
-                        for (var i = 0; i < songs.count; i++) {
-                            var s = songs.get(i)
-                            playlistmanager.addSong({
-                                "songname": s.songname,
-                                "songhash": s.songhash,
-                                "singername": s.singername,
-                                "union_cover": s.union_cover,
-                                "album_name": s.album_name,
-                                "duration": s.duration
-                            })
-                        }
-                        playlistmanager.playSongbyindex(0)
+                        BasicConfig.playSongsAtOnce(playlistmanager, songs, 0)
                         BasicConfig.emitSongAdded("正在播放: " + playlistName)
                     }
                 }

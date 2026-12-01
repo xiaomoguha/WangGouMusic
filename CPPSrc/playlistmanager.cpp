@@ -1165,19 +1165,20 @@ void PlaylistManager::setposistion(float positionvalue)
         qDebug() << "未在播放状态且无有效源";
     }
 }
-// 类中添加辅助函数
+// 把 QML 传来的整批歌曲转成 SongInfo。字段映射和逐首 addSong 共用 songFromMap
+// （各页面的键名不统一：songname/title、songhash/hash、union_cover/cover 等），
+// mxid 也一并带上，之后拉评论、上报听歌时长不用再查
 QList<SongInfo> PlaylistManager::convertToSongInfoList(const QVariantList &variantList)
 {
     QList<SongInfo> result;
+    result.reserve(variantList.size());
     for (const QVariant &item : variantList)
     {
-        QVariantMap map = item.toMap();
-        result.append(
-            SongInfo{
-                map["songname"].toString(), map["songhash"].toString(), "", map["singername"].toString(),
-                map["union_cover"].toString(), map["album_name"].toString(), map["duration"].toString(), ""
-            }
-        );
+        SongInfo song = songFromMap(item.toMap());
+        // 播放列表只存元信息：地址和歌词按需拉取（与逐首 addSong 的行为一致）
+        song.url.clear();
+        song.lyric.clear();
+        result.append(song);
     }
     return result;
 }

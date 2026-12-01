@@ -834,19 +834,13 @@ Item {
                                     BasicConfig.togetherAddSongs(websocket, songsToPlay)
                                     return
                                 }
-                                playlistmanager.clearPlaylist()
-                                for (var i = 0; i < songsToPlay.length; i++) {
-                                    var s = songsToPlay[i]
-                                    playlistmanager.addSong({
-                                        "songname": s.songname,
-                                        "songhash": s.hash,
-                                        "singername": s.singername,
-                                        "union_cover": s.cover,
-                                        "album_name": s.album_name,
-                                        "duration": s.duration
-                                    })
-                                }
-                                playlistmanager.playSongbyindex(0)
+                                // 一次建完队列（逐首 addSong 大歌单会卡住几秒）。
+                                // 没在搜索时和双击切歌单一样：先播已加载的部分，剩下的边播边加载；
+                                // 搜索结果只是歌单的一部分，不能按歌单续拉
+                                if (searchKeyword.trim() !== "")
+                                    BasicConfig.playSongsAtOnce(playlistmanager, songsToPlay, 0)
+                                else
+                                    BasicConfig.playSongsAtOnce(playlistmanager, songsToPlay, 0, currentListId, currentListCount)
                             }
                         }
                         Behavior on color { ColorAnimation { duration: AppTheme.animFast } }

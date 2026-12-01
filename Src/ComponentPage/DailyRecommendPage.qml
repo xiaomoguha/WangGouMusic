@@ -114,19 +114,7 @@ Item {
     function playListFromIndex(startIndex) {
         var songs = dailyRecommend ? dailyRecommend.songs : []
         if (songs.length === 0) return
-        playlistmanager.clearPlaylist()
-        for (var i = 0; i < songs.length; i++) {
-            var s = songs[i]
-            playlistmanager.addSong({
-                "songname": s.songname,
-                "songhash": s.songhash,
-                "singername": s.singername,
-                "union_cover": s.union_cover,
-                "album_name": s.album_name,
-                "duration": s.duration
-            })
-        }
-        playlistmanager.playSongbyindex(Math.max(0, Math.min(startIndex, songs.length - 1)))
+        BasicConfig.playSongsAtOnce(playlistmanager, songs, Math.max(0, Math.min(startIndex, songs.length - 1)))
         BasicConfig.emitSongAdded("已切换播放列表: 每日推荐")
     }
     function playAll() {

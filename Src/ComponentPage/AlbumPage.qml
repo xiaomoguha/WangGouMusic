@@ -240,19 +240,7 @@ Item {
                                     BasicConfig.togetherAddSongs(websocket, albumManager.songs)
                                     return
                                 }
-                                playlistmanager.clearPlaylist()
-                                for (var i = 0; i < albumManager.songs.length; i++) {
-                                    var s = albumManager.songs[i]
-                                    playlistmanager.addSong({
-                                        "songname": s.songname,
-                                        "songhash": s.songhash,
-                                        "singername": s.singername,
-                                        "union_cover": s.union_cover,
-                                        "album_name": s.album_name,
-                                        "duration": s.duration
-                                    })
-                                }
-                                playlistmanager.playSongbyindex(0)
+                                BasicConfig.playSongsAtOnce(playlistmanager, albumManager.songs, 0)
                                 BasicConfig.emitSongAdded("正在播放: " + (albumManager.album ? albumManager.album.name : albumName))
                             }
                         }
