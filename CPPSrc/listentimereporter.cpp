@@ -6,6 +6,7 @@
 
 #include <QDateTime>
 #include <QDebug>
+#include <QEventLoop>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -23,6 +24,9 @@ constexpr qint64 kMinIntervalMs   = 2000;        // 两次上报至少间隔 2 �
 constexpr qint64 kRetryDelayMs    = 60 * 1000;   // 失败后至少 60 秒再试
 constexpr int    kMaxSyncFailures = 3;           // 增量同步连续被拒这么多次，就当这个账号不支持
 constexpr int    kTimeoutMs       = 15000;
+constexpr int    kExitWaitMs      = 3000;        // 退出时等 end 发出去的时间上限
+constexpr qint64 kOpenSaveMs      = 10 * 1000;   // 正在听的这首，每隔这么久把进度记一次到本地
+constexpr qint64 kRecoverMaxAgeMs = 24 * 3600 * 1000; // 上次没结束的播放过了这么久就不再补发
 // 酷狗的「登录状态与平台不一致」错误码：标准版登录的账号不能走概念版的增量同步
 constexpr int    kErrPlatformMismatch = 20018;
 
@@ -115,6 +119,7 @@ ListenTimeReporter::ListenTimeReporter(PlaylistManager *pm, UserManager *um, QOb
                 m_session->mxid = SongInfo::cachedMxid(m_session->hash);
                 if (!m_session->mxid.isEmpty())
                 {
+                    saveOpenSession(); // 本地记录里现在能写上是哪首歌了
                     m_queuedStart = true;
                     pump();
                 }
@@ -134,8 +139,33 @@ ListenTimeReporter::ListenTimeReporter(PlaylistManager *pm, UserManager *um, QOb
 void ListenTimeReporter::flush()
 {
     m_timer.stop();
+    m_pumpTimer.stop();
+    m_exiting = true;
     settle();
     endSession(false);
+
+    if (m_report || m_busy)
+    {
+        // 正常退出：先把这首的 end 发出去再走。aboutToQuit 发出时主事件循环已经停了，
+        // 在这里临时跑一个事件循环等请求回来，最多等 kExitWaitMs。
+        // 等超时后：已经发出去的请求多半已记账，下次启动不补发；还没来得及发的，本地记录还在，下次启动补发。
+        QEventLoop   loop;
+        const auto tryFinish = [this, &loop]() {
+            if (m_busy)
+                return;
+            if (m_report)
+                pump(); // 上一条发完了，接着发这条
+            if (!m_busy)
+                loop.quit(); // 发完了，或者现在发不出去（留到下次启动补发）
+        };
+        connect(this, &ListenTimeReporter::idle, &loop, tryFinish);
+        QTimer::singleShot(kExitWaitMs, &loop, &QEventLoop::quit);
+        tryFinish();
+        if (m_busy)
+            loop.exec();
+        if (m_busy)
+            qDebug().noquote() << "[ListenTime] 退出时 end 还没发完，不再等（请求已经发出去了，下次启动不补发）";
+    }
     savePending();
 }
 
@@ -152,6 +182,9 @@ void ListenTimeReporter::onTick()
 {
     ensurePendingUser();
     refreshCounting();
+    // 正在听的这首定时记一次进度：闪退时最多丢这么久
+    if (m_counting && nowMs() - m_lastOpenSave >= kOpenSaveMs)
+        saveOpenSession();
     pump();
 }
 
@@ -167,6 +200,7 @@ void ListenTimeReporter::refreshCounting()
             m_session.reset();
             m_report.reset();
             m_queuedStart = false;
+            clearOpenSession();
         }
         return;
     }
@@ -210,6 +244,7 @@ void ListenTimeReporter::settle()
         return;
     if (m_session)
         m_session->playedMs += ms;
+    saveOpenSession();
     // 不支持增量同步的账号，累计时长由酷狗按播放事件自己统计，本地不用记
     if (m_syncMode == SyncMode::Unsupported)
         return;
@@ -256,6 +291,7 @@ void ListenTimeReporter::resolveMxid(const QString &hash)
             m_session->mxid = SongInfo::cachedMxid(hash);
             if (!m_session->mxid.isEmpty())
             {
+                saveOpenSession(); // 本地记录里现在能写上是哪首歌了
                 m_queuedStart = true;
                 pump();
             }
@@ -275,6 +311,7 @@ void ListenTimeReporter::endSession(bool naturalEnd)
     if (session.playedMs < kMinEventMs || session.mxid.isEmpty() || !m_um->isLoggedIn())
     {
         // 听得太短、没有 mixsongid 或已退出登录：不发播放事件
+        clearOpenSession();
         if (session.playedMs > 0)
         {
             QString line = QStringLiteral("[ListenTime] 这首听了 %1 秒，不发播放事件").arg(session.playedMs / 1000);
@@ -344,22 +381,20 @@ void ListenTimeReporter::sendStart()
         apiUrl("/user/listen/report", {{"event", QStringLiteral("start")}, {"mixsongid", mxid}}), QJsonObject(),
         [this, mxid](QJsonObject root)
         {
-            m_busy          = false;
-            m_nextRequestAt = nowMs() + kMinIntervalMs;
             const QJsonObject data = root.value("data").toObject();
             // 不带同步参数时返回的是 CSCC 原始响应（状态在 body 里）；带了则是 {report, grade, ...}
             const QJsonObject report = data.contains(QStringLiteral("report")) ? data.value("report").toObject() : root;
             const QJsonObject body   = report.contains(QStringLiteral("body")) ? report.value("body").toObject() : report;
+            m_nextRequestAt = nowMs() + kMinIntervalMs;
             qDebug().noquote() << "[ListenTime] start 已上报，mixsongid =" << mxid << "，响应：" << describe(body);
-            pump();
+            requestDone();
         },
         [this, mxid](QString error, int status)
         {
-            m_busy          = false;
             m_nextRequestAt = nowMs() + kMinIntervalMs;
             qDebug().noquote() << "[ListenTime] start 上报失败（不重试），mixsongid =" << mxid << "，" << error
                                << "，http" << status;
-            pump();
+            requestDone();
         },
         kTimeoutMs
     );
@@ -372,7 +407,8 @@ void ListenTimeReporter::startSync()
         // 有刚播完的歌：走它的 end 事件
         const PendingReport report = *m_report;
         m_report.reset();
-        if (m_syncMode == SyncMode::Unsupported)
+        // 退出时不做等级同步（要先多查一次累计时长），只把播放事件发出去；没同步的时长留给下次启动
+        if (m_syncMode == SyncMode::Unsupported || m_exiting)
         {
             sendListenReport(report, false, 0.0);
             return;
@@ -392,10 +428,9 @@ void ListenTimeReporter::startSync()
             return;
         }
         // 没有需要报的，只当刷新了一次累计时长
-        m_busy          = false;
         m_nextRequestAt = nowMs() + kMinIntervalMs;
         m_um->publishGradeInfo(m_lastGradeData.toVariantMap());
-        pump();
+        requestDone();
     });
 }
 
@@ -439,6 +474,8 @@ void ListenTimeReporter::sendListenReport(const PendingReport &report, bool with
     }
 
     m_busy = true;
+    // end 一发出去就清掉本地记录：这次请求不管成没成功都不再补发（超时的请求也可能已经记账）
+    clearOpenSession();
     ApiClient::instance().postJson(
         apiUrl("/user/listen/report", params), QJsonObject(),
         [this, report, withSync, diffSec](QJsonObject root)
@@ -453,13 +490,13 @@ void ListenTimeReporter::sendListenReport(const PendingReport &report, bool with
             const QString line      = QStringLiteral("[ListenTime] end 已上报：%1 秒，播放事件%2，%3")
                                      .arg(report.durationMs / 1000)
                                      .arg(accepted ? QStringLiteral("已接受") : QStringLiteral("未接受"))
-                                     .arg(describe(body));
+                                     .arg(describe(body))
+                                      + (report.recovered ? QStringLiteral("（上次没正常结束的那首）") : QString());
             if (!withSync)
             {
                 qDebug().noquote() << line;
-                m_busy          = false;
                 m_nextRequestAt = nowMs() + kMinIntervalMs;
-                pump();
+                requestDone();
                 return;
             }
 
@@ -480,9 +517,8 @@ void ListenTimeReporter::sendListenReport(const PendingReport &report, bool with
             if (!withSync)
             {
                 qDebug().noquote() << "[ListenTime] end 上报请求失败（不重试），" << error << "，http" << status;
-                m_busy          = false;
                 m_nextRequestAt = nowMs() + kMinIntervalMs;
-                pump();
+                requestDone();
                 return;
             }
             // 请求没拿到结果（超时/断网）：其实可能已经记账，这部分不再补报，免得重复
@@ -554,11 +590,10 @@ void ListenTimeReporter::setSyncUnsupported(const QString &reason)
     // 这个账号的累计时长由酷狗按播放事件自己统计，本地不用再记没同步的时长
     m_pendingMs = 0;
     savePending();
-    m_busy          = false;
     m_nextRequestAt = nowMs() + kMinIntervalMs;
     qDebug().noquote() << "[ListenTime] 之后只上报播放事件，不再直接同步时长：" << reason
                        << "（累计时长由酷狗按真实播放统计，入账有延迟）";
-    pump();
+    requestDone();
 }
 
 void ListenTimeReporter::finishSync(bool ok, qint64 syncedMs, const QJsonObject &gradeData)
@@ -573,7 +608,6 @@ void ListenTimeReporter::finishSync(bool ok, qint64 syncedMs, const QJsonObject 
     }
     m_pendingMs = qMax<qint64>(0, m_pendingMs - syncedMs);
     savePending();
-    m_busy          = false;
     m_nextRequestAt = nowMs() + (ok ? kMinIntervalMs : kRetryDelayMs);
 
     if (ok)
@@ -588,15 +622,14 @@ void ListenTimeReporter::finishSync(bool ok, qint64 syncedMs, const QJsonObject 
         if (!gradeData.isEmpty())
             m_um->publishGradeInfo(gradeData.toVariantMap());
     }
-    pump();
+    requestDone();
 }
 
 void ListenTimeReporter::failSync(const QString &reason)
 {
-    m_busy          = false;
     m_nextRequestAt = nowMs() + kRetryDelayMs;
     qDebug().noquote() << "[ListenTime]" << reason << "（时长留着，60 秒后再试）";
-    pump();
+    requestDone();
 }
 
 // ── 未同步时长的本地记录 ──
@@ -611,6 +644,7 @@ void ListenTimeReporter::ensurePendingUser()
     savePending();  // 换账号了：先把原账号的落盘
     m_pendingUser = user;
     loadPending();
+    recoverOpenSession();
 }
 
 void ListenTimeReporter::loadPending()
@@ -627,6 +661,91 @@ void ListenTimeReporter::savePending() const
         return;
     QSettings settings(QStringLiteral("WangGouMusic"), QStringLiteral("ListenTime"));
     settings.setValue(QStringLiteral("pendingMs/") + m_pendingUser, m_pendingMs);
+}
+
+void ListenTimeReporter::requestDone()
+{
+    m_busy = false;
+    // 先通知再派发：退出流程在等这个信号，它可能还要接着发下一条
+    emit idle();
+    pump();
+}
+
+// ── 当前会话的本地记录 ──
+// 记下「正在听哪首、听了多久」。会话正常结束（end 发出去了，或者按规则不发）时清掉；
+// 闪退、被结束进程、关机时记录会留下来，下次启动看到它就知道上次那首没有 end，按「中断播放」补发。
+
+void ListenTimeReporter::saveOpenSession()
+{
+    if (!m_session || !m_um->isLoggedIn())
+        return;
+    qint64 playedMs = m_session->playedMs;
+    if (m_counting && m_elapsed.isValid())
+        playedMs += m_elapsed.elapsed();
+    // 听不满 kMinEventMs 本来就不发播放事件，不用记
+    if (playedMs < kMinEventMs)
+        return;
+
+    const QString user = m_um->userid();
+    QSettings settings(QStringLiteral("WangGouMusic"), QStringLiteral("ListenTime"));
+    settings.setValue(
+        QStringLiteral("open/") + user,
+        QStringLiteral("%1|%2|%3").arg(m_session->mxid, QString::number(playedMs), QString::number(nowMs()))
+    );
+    m_openUser     = user;
+    m_lastOpenSave = nowMs();
+}
+
+void ListenTimeReporter::clearOpenSession()
+{
+    // 退出登录时 UserManager 的 userid 已经清空，所以用自己记下的那个账号
+    const QString user = !m_openUser.isEmpty() ? m_openUser : m_um->userid();
+    if (user.isEmpty())
+        return;
+    QSettings settings(QStringLiteral("WangGouMusic"), QStringLiteral("ListenTime"));
+    settings.remove(QStringLiteral("open/") + user);
+    m_openUser.clear();
+}
+
+void ListenTimeReporter::recoverOpenSession()
+{
+    if (m_report)
+        return; // 前面还有没发完的，下一拍再看
+    QSettings settings(QStringLiteral("WangGouMusic"), QStringLiteral("ListenTime"));
+    const QString     key   = QStringLiteral("open/") + m_pendingUser;
+    const QStringList parts = settings.value(key).toString().split(QLatin1Char('|'));
+    if (parts.size() != 3)
+        return;
+
+    bool okMs = false;
+    bool okAt = false;
+    const qint64 playedMs = parts[1].toLongLong(&okMs);
+    const qint64 savedAt  = parts[2].toLongLong(&okAt);
+    const qint64 age      = okAt ? nowMs() - savedAt : -1;
+    // 听得太短、不知道是哪首、记录已经太旧：按规则不发，直接丢掉
+    if (!okMs || !okAt || parts[0].isEmpty() || playedMs < kMinEventMs || age < 0 || age > kRecoverMaxAgeMs)
+    {
+        settings.remove(key);
+        if (okMs && playedMs >= kMinEventMs && !parts[0].isEmpty())
+            qDebug().noquote() << "[ListenTime] 上次有" << playedMs / 1000
+                               << "秒没报，但已经过了太久，不再补发";
+        return;
+    }
+
+    PendingReport report;
+    report.mxid       = parts[0];
+    report.durationMs = playedMs;
+    report.unsyncedMs = playedMs;
+    report.state      = QStringLiteral("中断播放");
+    report.recovered  = true;
+    m_report          = report;
+    m_pendingMs += playedMs;
+    savePending();
+    // 记录变成了待发的 end，而 end 发出去的那一刻会清掉它
+    m_openUser = m_pendingUser;
+    qDebug().noquote() << "[ListenTime] 上次没有正常结束播放：有" << playedMs / 1000
+                       << "秒没报，现在补发 end";
+    pump();
 }
 
 // 参数放在 URL 里（和 UserManager::postForm 一样，body 为空）；nocache + timestamp 绕开服务端 60 秒缓存

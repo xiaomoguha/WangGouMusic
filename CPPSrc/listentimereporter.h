@@ -26,14 +26,20 @@ class UserManager;
 // 支持增量同步的账号，发不了播放事件的时长（没有 mixsongid、听得太短）直接调 /user/grade/info 的上报模式补同步。
 // 只统计真实播放：本地与一起听的整首播放计入；高潮试听、个人FM 30 秒片段、暂停和缓冲不计。
 // 请求串行且至少间隔 2 秒；失败不马上重试；未同步的毫秒数按账号存本地，下次启动接着补。
+// 正常退出时先把当前这首的 end 发出去再走；闪退、被结束进程、关机时发不了的，下次启动按「中断播放」补发。
 class ListenTimeReporter : public QObject
 {
     Q_OBJECT
 public:
     ListenTimeReporter(PlaylistManager *pm, UserManager *um, QObject *parent = nullptr);
 
-    // 退出前调用：结算当前歌曲并把未同步时长落盘（不等待网络请求）
+    // 退出前调用：结算当前歌曲，尽量把这首的 end 播放事件发出去再返回（最多等 3 秒），
+    // 并把没同步的时长落盘
     void flush();
+
+Q_SIGNALS:
+    // 一个请求（或一串请求）处理完了，没有请求在途
+    void idle();
 
 private:
     struct Session
@@ -47,9 +53,10 @@ private:
     struct PendingReport
     {
         QString mxid;
-        qint64  durationMs = 0;
-        qint64  unsyncedMs = 0;
+        qint64  durationMs  = 0;
+        qint64  unsyncedMs  = 0;
         QString state;
+        bool    recovered   = false; // 上次没正常结束的那首，启动时补发的
     };
 
     // ── 计时 ──
@@ -73,6 +80,12 @@ private:
     void setSyncUnsupported(const QString &reason);
     void finishSync(bool ok, qint64 syncedMs, const QJsonObject &gradeData);
     void failSync(const QString &reason);
+    void requestDone(); // 请求结束：解除「请求在途」，通知等着的退出流程，再接着派发
+
+    // ── 当前会话的本地记录（按账号）：闪退后下次启动补发 end 用 ──
+    void saveOpenSession();
+    void clearOpenSession();
+    void recoverOpenSession();
 
     // ── 未同步时长的本地记录（按账号）──
     void ensurePendingUser();
@@ -103,8 +116,11 @@ private:
     QString m_pendingUser;
     bool    m_busy         = false;  // 有请求在途
     bool    m_queuedStart  = false;  // 当前这首歌的 start 还没发出去
+    bool    m_exiting      = false;  // 正在退出：只发播放事件，不做等级同步
     qint64  m_nextRequestAt = 0;     // 下一次允许发请求的时间戳
 
+    QString m_openUser;                    // 当前会话记录存在哪个账号名下
+    qint64  m_lastOpenSave = 0;            // 当前会话记录上次落盘的时间
     SyncMode    m_syncMode     = SyncMode::Unknown;
     int         m_syncFailures = 0;                // 增量同步连续被拒的次数（网络失败不算）
     QJsonObject m_lastGradeData;                   // 最近一次查到的听歌等级信息，同步成功后刷新界面用
