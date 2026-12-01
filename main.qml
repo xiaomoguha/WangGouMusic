@@ -516,10 +516,15 @@ ApplicationWindow {
     ComponentPage.UpdateDialog {
         id: updateDialog
         updater: appUpdater
+        // 点了「稍后再说」：这次启动期间自动检查就不再弹窗（手动点检查更新照常弹）
+        onLaterClicked: root.updatePromptDismissed = true
     }
 
-    // 是否为自动检查（启动时静默检查，无更新不弹窗）
+    // 是否为自动检查（启动时和每小时的静默检查，无更新不弹窗）
     property bool autoCheckUpdate: true
+    // 本次启动期间：自动检查已经弹过几次更新窗口（最多 1 次）、有没有点过「稍后再说」
+    property int autoUpdatePrompts: 0
+    property bool updatePromptDismissed: false
 
     // 启动后延迟检查更新
     Timer {
@@ -535,15 +540,33 @@ ApplicationWindow {
         }
     }
 
+    // 之后每隔 1 小时再检查一次
+    Timer {
+        id: updatePollTimer
+        interval: 60 * 60 * 1000
+        running: true
+        repeat: true
+        onTriggered: {
+            if (!appUpdater)
+                return
+            root.autoCheckUpdate = true
+            appUpdater.checkForUpdate()
+        }
+    }
+
     Connections {
         target: appUpdater
         function onCheckFinished(hasUpdate) {
-            // 自动检查：仅有更新时弹窗；手动检查：始终弹窗
-            if (hasUpdate || !root.autoCheckUpdate) {
-                updateDialog.hasUpdate = hasUpdate;
-                updateDialog.state_ = "idle";
-                updateDialog.open();
+            // 自动检查：有更新才弹，而且这次启动最多自动弹一次、点过「稍后再说」就不再弹；
+            // 手动检查：始终弹窗
+            if (root.autoCheckUpdate) {
+                if (!hasUpdate || root.updatePromptDismissed || root.autoUpdatePrompts >= 1)
+                    return
+                root.autoUpdatePrompts += 1
             }
+            updateDialog.hasUpdate = hasUpdate;
+            updateDialog.state_ = "idle";
+            updateDialog.open();
         }
     }
 

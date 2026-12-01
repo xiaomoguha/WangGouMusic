@@ -19,6 +19,9 @@ ThemedPopup {
     property string state_: "idle"
     property string errorMsg: ""
 
+    // 用户点了「稍后再说 / 取消」关掉窗口
+    signal laterClicked()
+
     // 更新说明拆行（服务端格式 "1. xxx" / "- xxx"，去掉序号/短横前缀）
     function noteLines() {
         var out = []
@@ -325,6 +328,7 @@ ThemedPopup {
                         }
                         updateDialog.state_ = "idle";
                         updateDialog.close();
+                        updateDialog.laterClicked();
                     }
                 }
             }

@@ -80,6 +80,12 @@ int AppUpdater::compareVersions(const QString &v1, const QString &v2)
 // ─── 1. 检查更新（用 ApiClient） ─────────────────────
 void AppUpdater::checkForUpdate()
 {
+    // 上一次检查还没返回就不重复发（启动检查、每小时定时检查、手动点击可能撞在一起）
+    if (m_checking)
+        return;
+    m_checking = true;
+    emit checkingChanged();
+
     QUrl url(m_checkUrl);
     QUrlQuery query;
     query.addQueryItem("platform", "windows");
@@ -92,6 +98,8 @@ void AppUpdater::checkForUpdate()
         url.toString(),
         [this](QJsonObject obj)
         {
+            m_checking = false;
+            emit checkingChanged();
             // 兼容 { code, data: { ... } } 格式
             if (obj.contains("data") && obj.value("data").isObject())
                 obj = obj.value("data").toObject();
@@ -106,7 +114,13 @@ void AppUpdater::checkForUpdate()
             emit updateInfoChanged();
             emit checkFinished(hasUpdate);
         },
-        [this](QString err, int) { emit checkFailed(err); }, 10000
+        [this](QString err, int)
+        {
+            m_checking = false;
+            emit checkingChanged();
+            emit checkFailed(err);
+        },
+        10000
     );
 }
 

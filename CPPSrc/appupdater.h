@@ -22,6 +22,8 @@ class AppUpdater : public QObject
     Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY updateInfoChanged)
     Q_PROPERTY(double downloadProgress READ downloadProgress NOTIFY downloadProgressChanged)
     Q_PROPERTY(bool downloading READ downloading NOTIFY downloadingChanged)
+    // 正在检查更新（请求在途）
+    Q_PROPERTY(bool checking READ checking NOTIFY checkingChanged)
 
 public:
     explicit AppUpdater(QObject *parent = nullptr);
@@ -33,6 +35,7 @@ public:
     bool updateAvailable() const;
     double downloadProgress() const;
     bool downloading() const;
+    bool checking() const { return m_checking; }
 
     // QML 可调用方法
     Q_INVOKABLE void checkForUpdate();
@@ -44,6 +47,7 @@ signals:
     void updateInfoChanged();
     void downloadProgressChanged();
     void downloadingChanged();
+    void checkingChanged();
     void checkFinished(bool hasUpdate);
     void checkFailed(const QString &error);
     void downloadFinished();
@@ -73,6 +77,8 @@ private:
 
     double m_downloadProgress = 0.0;
     bool m_downloading        = false;
+
+    bool m_checking = false;
 
     QString m_checkUrl;
 };

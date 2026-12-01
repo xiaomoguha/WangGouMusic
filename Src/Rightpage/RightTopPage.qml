@@ -105,7 +105,28 @@ Item {
             ToolTip {
                 visible: updateIconHover.hovered
                 delay: 400
-                text: appUpdater ? "检查更新 v" + appUpdater.currentVersion : "检查更新"
+                text: !appUpdater ? "检查更新"
+                     : (appUpdater.updateAvailable ? "发现新版本 v" + appUpdater.latestVersion + "，点击更新"
+                                                   : "检查更新 v" + appUpdater.currentVersion)
+            }
+
+            // 有新版本时右上角的小红点（自动检查发现更新后一直显示）
+            Rectangle {
+                width: 7
+                height: 7
+                radius: 3.5
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.rightMargin: 6
+                anchors.topMargin: 6
+                color: AppTheme.errorColor
+                border.width: 1
+                border.color: Qt.rgba(0, 0, 0, 0.20)
+                visible: !!appUpdater && appUpdater.updateAvailable
+                scale: visible ? 1 : 0
+                Behavior on scale {
+                    NumberAnimation { duration: 220; easing.type: Easing.OutBack; easing.overshoot: 1.6 }
+                }
             }
 
             HoverHandler { id: updateIconHover }
