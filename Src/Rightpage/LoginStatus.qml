@@ -130,12 +130,13 @@ Row {
         height: menuContent.implicitHeight + 24
         padding: 12
         modal: true
-        closePolicy: Popup.CloseOnEscape
-        // 透明遮罩：点菜单外 = 关菜单（替代 CloseOnPressOutside）
-        Overlay.modal: Rectangle {
-            color: "transparent"
-            MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: userMenu.close() }
-        }
+        // 点菜单外 = 关菜单。只能用 closePolicy：模态 Popup 在菜单外的按下会先被 Overlay
+        // 截走（overlayEvent → blockInput 返回 true，事件不再往下发），遮罩里放的
+        // MouseArea 根本收不到事件，「遮罩 MouseArea onClicked: close()」关不掉菜单。
+        // 模态下这次按下也不会穿到下面的页面（配合 modalInputLock）。
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        // 透明遮罩：不变暗，只拦住底层输入
+        Overlay.modal: Rectangle { color: "transparent" }
 
         // 兜底吞掉菜单内点击
         MouseArea { anchors.fill: parent; onClicked: {} }
