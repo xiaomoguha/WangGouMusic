@@ -284,7 +284,7 @@ int main(int argc, char *argv[])
     // 任务栏歌词（Windows；窗口跑在自己的线程里）。要放在 lyricsConfig 之后创建，析构时先于它结束
     std::unique_ptr<TaskbarLyrics> taskbarLyrics;
     if (!mobileMode)
-        taskbarLyrics = std::make_unique<TaskbarLyrics>(&playlistmanager, &lyricsConfig);
+        taskbarLyrics = std::make_unique<TaskbarLyrics>(&playlistmanager, &lyricsConfig, &websocket);
 
     // QML 全局注册
     qRegisterMetaType<SongInfo>("SongInfo");

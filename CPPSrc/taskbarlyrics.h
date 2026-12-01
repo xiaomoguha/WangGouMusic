@@ -6,13 +6,28 @@
 #include <memory>
 
 #ifdef Q_OS_WIN
+#include <functional>
 #include <string>
 #include <vector>
 #endif
 
 class PlaylistManager;
 class LyricsConfigManager;
+class WebSocketClient;
 class QTimer;
+
+#ifdef Q_OS_WIN
+// 歌词最左边的应用图标显示成多大的正方形（DIP；100% 缩放下就是像素）。appLogo() 按它决定做多大的图
+constexpr float kTaskbarLogoDip = 18.0f;
+
+// 任务栏歌词窗口上的按钮（鼠标悬停时歌词换成这三个按钮）。数值就是按钮的序号（0 左边）
+enum class TaskbarLyricsCommand
+{
+    Previous        = 0,
+    TogglePlayPause = 1,
+    Next            = 2,
+};
+#endif
 
 // 任务栏歌词（仅 Windows；其它平台 supported 为 false，什么都不做）
 // 在任务栏（Win10 样式）的空白处显示逐字歌词：做法同 TrafficMonitor —— 把一个小窗口挂进任务栏，
@@ -27,7 +42,8 @@ class TaskbarLyrics : public QObject
     Q_PROPERTY(bool available READ isAvailable NOTIFY availabilityChanged)
 
 public:
-    TaskbarLyrics(PlaylistManager *pm, LyricsConfigManager *config, QObject *parent = nullptr);
+    // ws：一起听模式下「下一曲」要发给房间（同底栏的下一曲按钮），可以为空
+    TaskbarLyrics(PlaylistManager *pm, LyricsConfigManager *config, WebSocketClient *ws = nullptr, QObject *parent = nullptr);
     ~TaskbarLyrics() override;
 
     bool isSupported() const;
@@ -48,10 +64,19 @@ private:
     // 定时问工作线程：这个任务栏样式到底能不能显示
     void checkStatus();
     void setUnsupported(bool bad);
+#ifdef Q_OS_WIN
+    // 工作线程建好后把图标和按钮回调接上
+    void setupWorker();
+    // 任务栏上的三个按钮被点了（已经回到主线程）：行为同底栏的上一曲 / 播放暂停 / 下一曲
+    void runCommand(TaskbarLyricsCommand cmd);
+    // 本地播放 <-> 一起听切换了：一起听没有上一曲，通知工作线程把那个按钮画灰
+    void onModeChanged();
+#endif
 
 private:
     PlaylistManager *m_pm         = nullptr;
     LyricsConfigManager *m_config = nullptr;
+    WebSocketClient *m_ws         = nullptr;
     bool m_hasLine   = false; // 当前有歌词可显示
     QString m_lastLine;       // 已经推给工作线程的那一行
     bool m_forceLine  = false; // 下次 pushLine 必须重推行文本（刚打开开关、工作线程重建过）
@@ -90,8 +115,17 @@ public:
     void setLine(const std::wstring &text, const std::vector<unsigned int> &unitStarts);
     void setProgress(int charIndex, float progress);
     void setPlaying(bool playing);
+    // 播放器是否处于暂停状态：只决定悬停时中间那个按钮画「播放」还是「暂停」
+    void setPaused(bool paused);
     // 工作线程是否已经判定「这个任务栏样式不支持」
     bool isUnsupported() const;
+    // 鼠标悬停时歌词换成三个按钮；点了按钮就在工作线程里回调 handler（只做转发，别在里面干重活）
+    void setCommandHandler(const std::function<void(TaskbarLyricsCommand)> &handler);
+    // 歌词最左边的应用图标：bgra = 预乘的 BGRA 像素，每行 w*4 字节，自上而下；传空指针 = 不显示。
+    // 像素尺寸要等于显示时的屏幕像素数（100% 缩放下 18×18，见 appLogo）：显示时不再缩放，才是清晰的
+    void setLogo(const unsigned char *bgra, int w, int h);
+    // 「上一曲」能不能用（一起听没有上一曲）：不能用时按钮画成灰色、点了没反应
+    void setPrevEnabled(bool on);
 
     struct Shared; // 跨线程共享状态（实现细节，只有 taskbarlyrics_win.cpp 用）
     Shared *m_shared = nullptr; // new 出来的，里面带互斥量和工作线程

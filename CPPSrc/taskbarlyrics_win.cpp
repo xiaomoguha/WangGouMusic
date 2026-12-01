@@ -85,7 +85,9 @@ std::wstring HrStr(HRESULT hr)
 // 歌词窗口的定位参数
 struct Config
 {
-    int wantWidth = 520; // 歌词窗口宽度（96dpi 像素）
+    // 歌词窗口的最大宽度（96dpi 像素）。歌词比它短时，窗口「看起来 / 鼠标能碰到」的范围只有歌词那么长
+    // （其余部分是全透明的），所以这里只决定长歌词最多能占多宽、超出后开始滚动
+    int wantWidth = 360;
     int minWidth  = 160; // 空档比这还窄就不显示
     int align     = 0;   // 0 靠右 / 1 靠左 / 2 居中
 };
@@ -499,12 +501,24 @@ struct Frame
     int charIndex     = -1; // 正在唱第几个高亮单位（-1 = 还没开始）
     float charProgress = 0.0f; // 这个单位内唱了多少（0~1）
     int align         = 0;
+    bool controls     = false; // 鼠标悬停中：不画歌词，画三个控制按钮
+    int hoverButton   = -1; // 鼠标停在第几个按钮上（-1 = 没停在按钮上）
+    int pressedButton = -1; // 正按着哪个按钮
+    bool playing      = false; // 中间那个按钮画「暂停」还是「播放」
+    bool prevEnabled  = true; // 一起听没有上一曲：画成灰色、点了没反应
 };
 
 D2D1_COLOR_F ColorOf(DWORD rgb, float alpha)
 {
     return D2D1::ColorF(((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, alpha);
 }
+
+constexpr float kControlBtnW = 36.0f; // 悬停时每个按钮的宽度（DIP）
+
+// 歌词离窗口左右边缘的留白，以及图标和文字之间的间距（DIP）
+constexpr float kPadL    = 6.0f;
+constexpr float kPadR    = 6.0f;
+constexpr float kLogoGap = 7.0f;
 
 // 只走分层窗口这条路：D2D 画到一张能回读的位图上，拷进 DIB，再 UpdateLayeredWindowIndirect。
 // 实验里 DComp 对这个子窗口也能用，但它的行为随系统版本和显卡变，分层窗口从 Win8 起对子窗口就有保证。
@@ -516,6 +530,8 @@ public:
     bool init(HWND hwnd, float dpi, int w, int h, const TaskbarLyricsStyle &style);
     bool resize(int w, int h);
     void setStyle(const TaskbarLyricsStyle &style);
+    // 歌词最左边的应用图标（预乘 BGRA）；传空指针 = 不显示
+    bool setLogo(const unsigned char *bgra, int w, int h);
     void resetScroll()
     {
         m_scroll       = 0.0f;
@@ -525,6 +541,10 @@ public:
     bool render(const Frame &f);
     int width() const { return m_w; }
     int height() const { return m_h; }
+    // 悬停时最左边那个按钮离窗口左边缘的距离（DIP）。按钮出现在歌词刚才所在的位置，
+    // 具体在哪取决于当前这句歌词排在哪，所以鼠标命中测试（Engine::buttonAt）和画按钮（drawControls）都问这里。
+    // 鼠标悬停期间第一次问的时候定下来，之后不变（歌词换行也不挪）；画回歌词时作废，下次悬停重新算
+    float controlsLeft();
 
 private:
     bool createFormat();
@@ -532,8 +552,21 @@ private:
     bool createBitmaps();
     bool createDib(int w, int h);
     void releaseGdi();
+    bool createLogoBitmap();
+    bool ensureIcons();
     bool ensureLayout(const Frame &f);
+    void dropLayout();
     bool draw(const Frame &f);
+    void drawLyric(const Frame &f, float winW, float winH);
+    void drawControls(const Frame &f, float winW, float winH);
+    // 当前这句歌词（连同最左边的图标）在窗口里横向占的范围 [left, right]（DIP）。
+    // 返回 false = 手上没有可用的排版结果（还没有歌词）。scrolling = 这句比能用的宽度长、正在向左滚
+    bool lyricSpan(int align, float winW, float &left, float &right, bool *scrolling = nullptr) const;
+    // 图标显示成多大的正方形（DIP）：图标像素是按屏幕缩放比例事先做好的，这里 1 个图像素对 1 个屏幕像素
+    float logoDip() const
+    {
+        return m_logo && m_logoW > 0 ? static_cast<float>(m_logoW) / m_pxPerDip : 0.0f;
+    }
 
     HWND m_hwnd = nullptr;
     float m_dpi = 96.0f;
@@ -553,6 +586,24 @@ private:
     ComPtr<ID2D1SolidColorBrush> m_brushes[3]; // 0 已唱 1 未唱 2 阴影
     ComPtr<ID2D1Bitmap1> m_tgt;               // D2D 画在这里
     ComPtr<ID2D1Bitmap1> m_stage;             // CPU 可读的回读位图
+
+    // 应用图标：渲染器重建时要用同样的像素再建一次位图，所以把像素也留着
+    std::vector<BYTE> m_logoPixels;
+    int m_logoW = 0;
+    int m_logoH = 0;
+    ComPtr<ID2D1Bitmap1> m_logo;
+
+    // 悬停时的控制按钮：0 上一曲 1 播放 2 下一曲 3 暂停（坐标以图标中心为原点，单位 DIP）
+    ComPtr<ID2D1PathGeometry> m_icons[4];
+    bool m_iconsReady = false;
+    ComPtr<ID2D1SolidColorBrush> m_iconBrush;
+    ComPtr<ID2D1SolidColorBrush> m_pillBrush;
+    ComPtr<ID2D1SolidColorBrush> m_pillEdgeBrush;
+    ComPtr<ID2D1SolidColorBrush> m_hitBrush; // 给「鼠标能碰到的范围」铺底色用（黑，alpha 1/255，看不出来）
+
+    // 悬停时按钮的位置：进入悬停时算一次，悬停期间不变
+    bool m_controlsShown = false;
+    float m_controlsLeft = 0.0f;
 
     // 排版缓存：serial 与当前行一致时不用重新排版
     uint64_t m_layoutSerial = 0;
@@ -576,7 +627,7 @@ bool Renderer::createFormat()
              "CreateTextFormat");
     m_format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     m_format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER); // 在窗口高度里垂直居中
-    m_layoutSerial = 0;
+    dropLayout(); // 字号变了，上一次的排版结果不能再用
     return true;
 }
 
@@ -590,6 +641,15 @@ bool Renderer::createBrushes()
     m_brushes[0]->SetColor(ColorOf(m_style.sung, 1.0f));
     m_brushes[1]->SetColor(ColorOf(m_style.unsung, 0.45f)); // 未唱压暗一些，和已唱（封面色常常偏浅）拉开差距
     m_brushes[2]->SetColor(D2D1::ColorF(0, 0, 0, 0.65f)); // 文字阴影：任务栏是浅色时也能看清
+    m_iconBrush.Reset();
+    m_pillBrush.Reset();
+    m_pillEdgeBrush.Reset();
+    m_hitBrush.Reset();
+    TB_CHECK(m_ctx->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), &m_iconBrush), "CreateSolidColorBrush(按钮)");
+    TB_CHECK(m_ctx->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), &m_pillBrush), "CreateSolidColorBrush(按钮底板)");
+    TB_CHECK(m_ctx->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), &m_pillEdgeBrush), "CreateSolidColorBrush(按钮底板边线)");
+    TB_CHECK(m_ctx->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1.0f / 255.0f), &m_hitBrush),
+             "CreateSolidColorBrush(鼠标可点范围的底色)");
     return true;
 }
 
@@ -676,6 +736,8 @@ bool Renderer::init(HWND hwnd, float dpi, int w, int h, const TaskbarLyricsStyle
     m_ctx->SetDpi(m_dpi, m_dpi);
     if (!createFormat() || !createBrushes() || !createBitmaps())
         return false;
+    if (!m_logoPixels.empty() && !createLogoBitmap())
+        return false;
     return createDib(w, h);
 }
 
@@ -685,7 +747,7 @@ bool Renderer::resize(int w, int h)
         return false;
     m_w = w;
     m_h = h;
-    m_layoutSerial = 0;
+    dropLayout(); // 排版的高度、能用的宽度都变了
     resetScroll();
     return createBitmaps() && createDib(w, h);
 }
@@ -731,9 +793,204 @@ bool Renderer::ensureLayout(const Frame &f)
     return true;
 }
 
-bool Renderer::draw(const Frame &f)
+void Renderer::dropLayout()
 {
-    const float winW = static_cast<FLOAT>(m_w) / m_pxPerDip;
+    m_layout.Reset();
+    m_unitX.clear();
+    m_textW        = 0.0f;
+    m_layoutSerial = 0;
+}
+
+bool Renderer::lyricSpan(int align, float winW, float &left, float &right, bool *scrolling) const
+{
+    if (!m_layout || m_textW <= 0.0f)
+        return false;
+    const float logo   = logoDip();
+    const float lead   = logo > 0.0f ? logo + kLogoGap : 0.0f; // 文字从图标右边开始
+    const float availW = std::max(1.0f, winW - kPadL - kPadR - lead);
+    const bool scroll  = m_textW > availW;
+    if (scroll)
+    {
+        // 长句：文字向左滚，图标留在窗口最左边，整段都用上
+        left  = kPadL;
+        right = winW - kPadR;
+    }
+    else
+    {
+        // 短句：文字按设置贴边（0 靠右 / 2 居中 / 其它靠左），图标紧贴在文字左边
+        const float extra = availW - m_textW;
+        const float textL = kPadL + lead + (align == 0 ? extra : (align == 2 ? extra * 0.5f : 0.0f));
+        left  = textL - (logo > 0.0f ? kLogoGap + logo : 0.0f);
+        right = textL + m_textW;
+    }
+    if (scrolling)
+        *scrolling = scroll;
+    return true;
+}
+
+float Renderer::controlsLeft()
+{
+    // 鼠标悬停期间按钮位置不变：歌词换行会让「歌词刚才所在的位置」变，按钮跟着挪会在鼠标底下乱跳
+    if (m_controlsShown)
+        return m_controlsLeft;
+    const float winW  = static_cast<float>(m_w) / m_pxPerDip;
+    const float block = kControlBtnW * 3.0f;
+    float l = 0.0f, r = 0.0f;
+    if (!lyricSpan(m_style.align, winW, l, r))
+    {
+        // 没有歌词可参考：按对齐方式放
+        if (m_style.align == 1)
+        {
+            l = kPadL;
+            r = l + block;
+        }
+        else if (m_style.align == 2)
+        {
+            l = (winW - block) * 0.5f;
+            r = l + block;
+        }
+        else
+        {
+            r = winW - kPadR;
+            l = r - block;
+        }
+    }
+    // 三个按钮以歌词的中心为中心；歌词比按钮还窄时就贴到窗口边上，不留出窗口
+    float left = (l + r) * 0.5f - block * 0.5f;
+    left       = std::min(left, winW - block - kPadR);
+    left       = std::max(left, kPadL);
+    m_controlsLeft  = left;
+    m_controlsShown = true;
+    return left;
+}
+
+bool Renderer::setLogo(const unsigned char *bgra, int w, int h)
+{
+    m_logo.Reset();
+    m_logoPixels.clear();
+    m_logoW = 0;
+    m_logoH = 0;
+    dropLayout(); // 有没有图标会影响文字排版
+    if (!bgra || w <= 0 || h <= 0)
+        return true;
+    m_logoPixels.assign(bgra, bgra + static_cast<size_t>(w) * h * 4);
+    m_logoW = w;
+    m_logoH = h;
+    return createLogoBitmap();
+}
+
+bool Renderer::createLogoBitmap()
+{
+    m_logo.Reset();
+    if (m_logoPixels.empty() || !m_ctx)
+        return true;
+    // 图标的像素尺寸就是它在屏幕上的像素尺寸（见 appLogo），画的时候 1:1，所以按 96dpi 建即可
+    D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
+        D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+    TB_CHECK(m_ctx->CreateBitmap(D2D1::SizeU(static_cast<UINT32>(m_logoW), static_cast<UINT32>(m_logoH)), m_logoPixels.data(),
+                                 static_cast<UINT32>(m_logoW) * 4, &bp, &m_logo),
+             "CreateBitmap(应用图标)");
+    return true;
+}
+
+bool Renderer::ensureIcons()
+{
+    if (m_iconsReady)
+        return true;
+    // 竖条
+    const auto bar = [](ID2D1GeometrySink &s, float x, float y, float w, float h) {
+        s.BeginFigure(D2D1::Point2F(x, y), D2D1_FIGURE_BEGIN_FILLED);
+        s.AddLine(D2D1::Point2F(x + w, y));
+        s.AddLine(D2D1::Point2F(x + w, y + h));
+        s.AddLine(D2D1::Point2F(x, y + h));
+        s.EndFigure(D2D1_FIGURE_END_CLOSED);
+    };
+    // 三角
+    const auto tri = [](ID2D1GeometrySink &s, float x0, float y0, float x1, float y1, float x2, float y2) {
+        s.BeginFigure(D2D1::Point2F(x0, y0), D2D1_FIGURE_BEGIN_FILLED);
+        s.AddLine(D2D1::Point2F(x1, y1));
+        s.AddLine(D2D1::Point2F(x2, y2));
+        s.EndFigure(D2D1_FIGURE_END_CLOSED);
+    };
+    for (int i = 0; i < 4; ++i)
+    {
+        m_icons[i].Reset();
+        TB_CHECK(m_d2dFactory->CreatePathGeometry(&m_icons[i]), "CreatePathGeometry");
+        ComPtr<ID2D1GeometrySink> sink;
+        TB_CHECK(m_icons[i]->Open(&sink), "ID2D1PathGeometry::Open");
+        switch (i)
+        {
+        case 0: // 上一曲：左边一根竖条，右边一个朝左的三角
+            bar(*sink.Get(), -7.0f, -5.0f, 2.6f, 10.0f);
+            tri(*sink.Get(), 7.0f, -6.0f, -1.5f, 0.0f, 7.0f, 6.0f);
+            break;
+        case 1: // 播放
+            tri(*sink.Get(), -5.0f, -6.5f, 6.5f, 0.0f, -5.0f, 6.5f);
+            break;
+        case 2: // 下一曲：左边一个朝右的三角，右边一根竖条
+            tri(*sink.Get(), -7.0f, -6.0f, 1.5f, 0.0f, -7.0f, 6.0f);
+            bar(*sink.Get(), 4.4f, -5.0f, 2.6f, 10.0f);
+            break;
+        default: // 暂停
+            bar(*sink.Get(), -5.6f, -6.0f, 3.6f, 12.0f);
+            bar(*sink.Get(), 2.0f, -6.0f, 3.6f, 12.0f);
+            break;
+        }
+        TB_CHECK(sink->Close(), "ID2D1GeometrySink::Close");
+    }
+    m_iconsReady = true;
+    return true;
+}
+
+void Renderer::drawControls(const Frame &f, float winW, float winH)
+{
+    if (!ensureIcons() || !m_iconBrush || !m_pillBrush || !m_pillEdgeBrush)
+        return;
+
+    // 按钮底下垫一块半透明的胶囊形底板：一是看得出现在是一排按钮，二是任务栏是浅色时按钮也有个深底
+    const float left  = controlsLeft();
+    const float pillL = std::max(2.0f, left - 10.0f);
+    const float pillR = std::min(winW - 2.0f, left + kControlBtnW * 3.0f + 10.0f);
+    const float pillT = 2.0f;
+    const float pillB = winH - 2.0f;
+    const float pillRy = (pillB - pillT) * 0.5f;
+    ComPtr<ID2D1RoundedRectangleGeometry> pill;
+    if (SUCCEEDED(m_d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(D2D1::RectF(pillL, pillT, pillR, pillB), pillRy, pillRy), &pill))
+        && pill)
+    {
+        m_pillBrush->SetColor(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.28f));
+        m_pillEdgeBrush->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.16f));
+        m_ctx->FillGeometry(pill.Get(), m_pillBrush.Get());
+        m_ctx->DrawGeometry(pill.Get(), m_pillEdgeBrush.Get(), 1.0f);
+    }
+
+    for (int i = 0; i < 3; ++i)
+    {
+        const bool usable = (i != 0) || f.prevEnabled; // 一起听没有上一曲
+        D2D1_COLOR_F color = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.88f);
+        if (!usable)
+            color = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.25f);
+        else if (f.pressedButton == i)
+            color = ColorOf(m_style.sung, 0.7f);
+        else if (f.hoverButton == i)
+            color = ColorOf(m_style.sung, 1.0f);
+        const int icon = (i == 1) ? (f.playing ? 3 : 1) : i;
+        const float cx = left + kControlBtnW * (i + 0.5f);
+        m_ctx->SetTransform(D2D1::Matrix3x2F::Translation(cx, winH * 0.5f + 1.0f));
+        if (usable)
+        {
+            m_iconBrush->SetColor(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.55f)); // 阴影
+            m_ctx->FillGeometry(m_icons[icon].Get(), m_iconBrush.Get());
+            m_ctx->SetTransform(D2D1::Matrix3x2F::Translation(cx, winH * 0.5f));
+        }
+        m_iconBrush->SetColor(color);
+        m_ctx->FillGeometry(m_icons[icon].Get(), m_iconBrush.Get());
+    }
+    m_ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+}
+
+void Renderer::drawLyric(const Frame &f, float winW, float winH)
+{
     // 播放点：已唱和未唱的分界（DIP）
     float playX = 0.0f;
     bool started = false;
@@ -747,51 +1004,129 @@ bool Renderer::draw(const Frame &f)
         started = true;
     }
 
+    // 这句歌词排在窗口的什么位置：「鼠标能点到的范围」和「悬停时按钮出现在哪」（lyricSpan）用的是同一套算法
+    bool scrolling   = false;
+    float spanL = 0.0f, spanR = 0.0f;
+    if (!lyricSpan(f.align, winW, spanL, spanR, &scrolling))
+        return;
+    const float logo   = logoDip();
+    const float lead   = logo > 0.0f ? logo + kLogoGap : 0.0f; // 文字从图标右边开始
+    const float availW = std::max(1.0f, winW - kPadL - kPadR - lead);
+
     // 文字左边缘相对窗口左边缘的偏移（DIP）
-    float shift = 0.0f;
-    if (m_textW > winW)
+    float shift  = 0.0f;
+    float logoX = kPadL;
+    if (scrolling)
     {
-        // 比窗口长：向左滚，让正在唱的字停在窗口 45% 的位置
-        float target = playX - winW * 0.45f;
-        target = std::min(std::max(target, 0.0f), m_textW - winW);
+        // 比能用的宽度长：向左滚，让正在唱的字停在这块区域的 45% 处；图标留在窗口最左边
+        float target = playX - availW * 0.45f;
+        target = std::min(std::max(target, 0.0f), m_textW - availW);
         m_scroll += (target - m_scroll) * 0.18f;
         if (std::fabs(target - m_scroll) < 0.25f)
             m_scroll = target;
         m_scrollSettled = (m_scroll == target);
-        shift = -m_scroll;
+        shift  = kPadL + lead - m_scroll;
+        logoX = kPadL;
     }
     else
     {
-        // 比窗口短：不滚，按设置贴边
-        m_scroll = 0.0f;
+        // 比能用的宽度短：不滚，按设置贴边；图标紧贴在文字左边
+        m_scroll       = 0.0f;
         m_scrollSettled = true;
-        const float extra = winW - m_textW;
-        shift = f.align == 0 ? extra : (f.align == 2 ? extra / 2.0f : 0.0f);
+        shift  = spanR - m_textW;
+        logoX = spanL;
     }
 
-    const D2D1_POINT_2F shadow = D2D1::Point2F(shift, 1.0f / m_pxPerDip);
+    // 文字只许出现在图标右边的区域（裁剪矩形的单位是 DIP，和上面画的坐标一致）
+    const float textL = kPadL + lead;
+    const float textR = winW - kPadR;
+    const D2D1_POINT_2F shadow = D2D1::Point2F(shift, 1.0f);
     const D2D1_POINT_2F at = D2D1::Point2F(shift, 0.0f);
-    m_ctx->BeginDraw();
-    m_ctx->Clear(D2D1::ColorF(0, 0, 0, 0)); // 透明底：任务栏自己是深色还是浅色都直接透出来
+    m_ctx->PushAxisAlignedClip(D2D1::RectF(textL, 0.0f, textR, winH), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     m_ctx->DrawTextLayout(shadow, m_layout.Get(), m_brushes[2].Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     m_ctx->DrawTextLayout(at, m_layout.Get(), m_brushes[1].Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
-    const float clipX = started ? (shift + playX) * m_pxPerDip : 0.0f;
-    if (clipX > 0.0f)
+    const float clipX = started ? shift + playX : 0.0f;
+    if (clipX > textL)
     {
         // 已唱部分：只画到播放点为止
-        m_ctx->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, clipX, static_cast<FLOAT>(m_h)),
-                                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        m_ctx->PushAxisAlignedClip(D2D1::RectF(textL, 0.0f, clipX, winH), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         m_ctx->DrawTextLayout(at, m_layout.Get(), m_brushes[0].Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
         m_ctx->PopAxisAlignedClip();
     }
+    m_ctx->PopAxisAlignedClip();
+
+    if (m_logo)
+    {
+        // 图标的像素是按这块屏的缩放比例事先做好的（见 appLogo），这里 1 个图像素对 1 个屏幕像素，
+        // 位置取整到整像素：不再经过缩放和半像素偏移，所以是清晰的
+        const float size = logoDip();
+        const float px   = m_pxPerDip;
+        const float x    = std::round(logoX * px) / px;
+        const float y    = std::round((winH - size) * 0.5f * px) / px;
+        m_ctx->SetTransform(D2D1::Matrix3x2F::Scale(1.0f / px, 1.0f / px) * D2D1::Matrix3x2F::Translation(x, y));
+        m_ctx->DrawImage(m_logo.Get(), D2D1::Point2F(0.0f, 0.0f),
+                         D2D1::RectF(0.0f, 0.0f, static_cast<FLOAT>(m_logoW), static_cast<FLOAT>(m_logoH)),
+                         D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+        m_ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+    }
+}
+
+bool Renderer::draw(const Frame &f)
+{
+    const float winW = static_cast<FLOAT>(m_w) / m_pxPerDip;
+    const float winH = static_cast<FLOAT>(m_h) / m_pxPerDip;
+    if (f.text->empty())
+        dropLayout(); // 没有歌词了：上一句的排版结果不能再拿来算位置
+
+    // 鼠标能碰到的范围（DIP）。分层窗口里完全透明的像素鼠标会穿过去，所以只给「看得见的东西」底下铺一层
+    // alpha=1/255 的底色（肉眼看不出）：歌词多长，窗口对鼠标来说就多长，窗口其余部分照旧是任务栏的空白处。
+    // 悬停时按钮底板可能比歌词宽，要把两段并起来，否则鼠标在两者之间移动时会来回闪
+    float hitL = 0.0f, hitR = 0.0f;
+    bool hasContent = false;
+    if (f.controls)
+    {
+        const float left = controlsLeft();
+        hitL = left - 10.0f;
+        hitR = left + kControlBtnW * 3.0f + 10.0f;
+        float l = 0.0f, r = 0.0f;
+        if (lyricSpan(f.align, winW, l, r))
+        {
+            hitL = std::min(hitL, l);
+            hitR = std::max(hitR, r);
+        }
+        hasContent = true;
+    }
+    else
+    {
+        hasContent = lyricSpan(f.align, winW, hitL, hitR);
+    }
+
+    m_ctx->BeginDraw();
+    m_ctx->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+    if (hasContent && m_hitBrush)
+        m_ctx->FillRectangle(D2D1::RectF(std::max(0.0f, hitL), 0.0f, std::min(winW, hitR), winH), m_hitBrush.Get());
+    if (f.controls)
+        drawControls(f, winW, winH);
+    else if (!f.text->empty())
+        drawLyric(f, winW, winH);
     TB_CHECK(m_ctx->EndDraw(), "EndDraw");
     return true;
 }
 
 bool Renderer::render(const Frame &f)
 {
-    if (!ensureLayout(f) || !draw(f))
-        return false;
+    // 悬停时画的是按钮，不走文字排版（这时文字可能是空的）
+    if (f.controls)
+    {
+        if (!draw(f))
+            return false;
+    }
+    else
+    {
+        m_controlsShown = false; // 鼠标已经离开：下次悬停时按钮的位置重新算
+        if (!ensureLayout(f) || !draw(f))
+            return false;
+    }
     // 回读：D2D 位图 → CPU 可读位图 → DIB
     TB_CHECK(m_stage->CopyFromBitmap(nullptr, m_tgt.Get(), nullptr), "CopyFromBitmap");
     D2D1_MAPPED_RECT mr{};
@@ -867,6 +1202,16 @@ struct TaskbarLyricsWorker::Shared
     int charIndex = -1;
     float charProgress = 0.0f;
 
+    // 鼠标悬停时的按钮
+    bool prevEnabled = true; // 一起听没有上一曲：第一个按钮画成灰色、点了没反应
+    bool paused = true;      // 播放器暂停着（只用来决定播放/暂停按钮的样子）
+    std::function<void(TaskbarLyricsCommand)> onCommand;
+    // 歌词最左边的应用图标（预乘 BGRA）；logoSerial 变了工作线程才重新取
+    std::vector<unsigned char> logo;
+    int logoW = 0;
+    int logoH = 0;
+    uint64_t logoSerial = 0;
+
     std::atomic<bool> wakeFlag{false}; // 主线程有新状态：先清再读，重复的唤醒合并成一次
     std::atomic<bool> unsupported{false}; // 当前任务栏样式不支持（如 Win11 的新任务栏），主线程定时来问
     std::atomic<DWORD> threadId{0};
@@ -910,9 +1255,15 @@ private:
     bool renderFrame();
     void renderOnce()
     {
-        if (m_visible && !m_text.empty())
+        // 有歌词，或者正悬停着（这时画的是按钮），才需要出画面
+        if (m_visible && (!m_text.empty() || m_hover))
             renderFrame();
     }
+    // 客户区横坐标 x（像素）落在第几个按钮上；不在按钮上（或者那个按钮是灰的）返回 -1
+    int buttonAt(int x) const;
+    void fireCommand(int button);
+    // 取一次最新的逐字进度（播放中主线程不专门叫醒本线程，进度是画的时候现读的）
+    void readProgress();
     void setWindowVisible(bool on);
     void updateFrameTimer();
 
@@ -941,6 +1292,18 @@ private:
     uint64_t m_lineSerial = 0;
     int m_charIndex = -1;
     float m_charProgress = 0.0f;
+    bool m_paused = true;
+    bool m_prevEnabled = true;
+    std::vector<unsigned char> m_logoPixels;
+    int m_logoW = 0;
+    int m_logoH = 0;
+    uint64_t m_logoSerial = 0;
+
+    // 鼠标悬停状态（只在这个线程上读写）
+    bool m_hover = false;        // 鼠标正停在歌词窗口上：显示按钮、不显示歌词
+    int m_hoverBtn = -1;         // 鼠标停在第几个按钮上
+    int m_pressBtn = -1;         // 正按着哪个按钮
+    bool m_mouseTracked = false; // 已经请求过 WM_MOUSELEAVE
 
     // 运行状态
     bool m_visible = false;
@@ -1024,14 +1387,18 @@ void Engine::onWake()
     m_sh.wakeFlag.store(false, std::memory_order_relaxed);
     bool lineChanged = false;
     bool styleChanged = false;
+    bool logoChanged = false;
     {
         std::lock_guard<std::mutex> lock(m_sh.mu);
         m_enabled = m_sh.enabled;
         m_playing = m_sh.playing;
         m_charIndex = m_sh.charIndex;
         m_charProgress = m_sh.charProgress;
+        m_paused = m_sh.paused;
+        m_prevEnabled = m_sh.prevEnabled;
         lineChanged = (m_sh.lineSerial != m_lineSerial);
         styleChanged = (m_sh.styleSerial != m_styleSerial);
+        logoChanged = (m_sh.logoSerial != m_logoSerial);
         if (lineChanged)
         {
             m_lineSerial = m_sh.lineSerial;
@@ -1042,6 +1409,13 @@ void Engine::onWake()
         {
             m_styleSerial = m_sh.styleSerial;
             m_style = m_sh.style;
+        }
+        if (logoChanged)
+        {
+            m_logoSerial = m_sh.logoSerial;
+            m_logoPixels = m_sh.logo; // 像素很小（64x64），锁里直接拷一份
+            m_logoW = m_sh.logoW;
+            m_logoH = m_sh.logoH;
         }
     }
     if (!m_enabled)
@@ -1067,11 +1441,13 @@ void Engine::onWake()
     }
     if (styleChanged && !initRenderer(m_renderer ? m_renderer->width() : 0, m_renderer ? m_renderer->height() : 0))
         return;
+    if (logoChanged && m_renderer && !m_renderer->setLogo(m_logoPixels.empty() ? nullptr : m_logoPixels.data(), m_logoW, m_logoH))
+        Log(L"应用图标建不出来，这次先不显示");
     if (lineChanged && m_renderer)
         m_renderer->resetScroll();
     updateFrameTimer();
-    if (!m_playing)
-        renderOnce(); // 暂停中换了行、改了字号：静止画面也要跟着变
+    if (!m_playing || m_hover)
+        renderOnce(); // 暂停中换了行、改了字号：静止画面也要跟着变；悬停时画面不走定时器，也得马上重画
 }
 
 void Engine::onCtrlTimer()
@@ -1131,6 +1507,8 @@ bool Engine::initRenderer(int w, int h)
     }
     m_renderer = std::move(r);
     m_renderFailures = 0;
+    // 渲染器是新建的：把已经拿到的应用图标给它
+    m_renderer->setLogo(m_logoPixels.empty() ? nullptr : m_logoPixels.data(), m_logoW, m_logoH);
     return true;
 }
 
@@ -1168,8 +1546,10 @@ void Engine::ensureWindow()
         return;
     }
 
-    // 不带 WS_VISIBLE：先定位好再显示。WS_EX_TRANSPARENT：鼠标点穿，任务栏照常能点
-    HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT, kLyricClass, L"", WS_POPUP,
+    // 不带 WS_VISIBLE：先定位好再显示。
+    // 不加 WS_EX_TRANSPARENT：鼠标放到歌词窗口上要换成三个按钮。窗口不抢焦点（WS_EX_NOACTIVATE + WM_MOUSEACTIVATE），
+    // 分层窗口里完全透明的地方鼠标照样会穿过去，所以没内容可画时画面是全透明的，任务栏照常能点
+    HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, kLyricClass, L"", WS_POPUP,
                                 0, 0, m_cfg.wantWidth, 40, nullptr, nullptr, m_inst, this);
     if (!hwnd)
     {
@@ -1233,6 +1613,11 @@ void Engine::destroyLyricWindow()
     m_visible = false;
     m_renderer.reset();
     m_renderFailures = 0;
+    // 窗口没了，悬停状态自然也不在了
+    m_hover = false;
+    m_hoverBtn = -1;
+    m_pressBtn = -1;
+    m_mouseTracked = false;
 }
 
 void Engine::onPlace()
@@ -1306,6 +1691,8 @@ void Engine::onFrame()
         updateFrameTimer();
         return;
     }
+    if (m_hover)
+        return; // 悬停时画面是三个按钮，样子变了会当场重画，不用每帧重画
     if (!m_playing && m_renderer->scrollSettled())
     {
         updateFrameTimer(); // 暂停后多画几帧，等滚动停稳就停
@@ -1313,16 +1700,22 @@ void Engine::onFrame()
     }
     {
         // 进度是主线程随时写的，每帧读一次最新的
-        std::lock_guard<std::mutex> lock(m_sh.mu);
-        m_charIndex = m_sh.charIndex;
-        m_charProgress = m_sh.charProgress;
+        readProgress();
     }
     renderFrame();
 }
 
+void Engine::readProgress()
+{
+    std::lock_guard<std::mutex> lock(m_sh.mu);
+    m_charIndex = m_sh.charIndex;
+    m_charProgress = m_sh.charProgress;
+}
+
 bool Engine::renderFrame()
 {
-    if (!m_renderer || m_text.empty())
+    // 没歌词就不用画（窗口是全透明的）；但悬停着的时候要画按钮，哪怕这会儿没有歌词
+    if (!m_renderer || (m_text.empty() && !m_hover))
         return true;
     Frame f;
     f.text = &m_text;
@@ -1331,6 +1724,11 @@ bool Engine::renderFrame()
     f.charIndex = m_charIndex;
     f.charProgress = m_charProgress;
     f.align = m_style.align;
+    f.controls = m_hover;
+    f.hoverButton = m_hoverBtn;
+    f.pressedButton = m_pressBtn;
+    f.playing = !m_paused;
+    f.prevEnabled = m_prevEnabled;
     if (m_renderer->render(f))
     {
         m_renderFailures = 0;
@@ -1354,18 +1752,55 @@ bool Engine::renderFrame()
     return false;
 }
 
+int Engine::buttonAt(int x) const
+{
+    if (!m_renderer)
+        return -1;
+    const float px = m_dpi / 96.0f;
+    const float dx = static_cast<float>(x) / px - m_renderer->controlsLeft();
+    if (dx < 0.0f || dx >= kControlBtnW * 3.0f)
+        return -1;
+    const int button = static_cast<int>(dx / kControlBtnW);
+    if (button < 0 || button > 2)
+        return -1;
+    if (button == 0 && !m_prevEnabled)
+        return -1; // 一起听没有上一曲：那个按钮是灰的，不算按钮
+    return button;
+}
+
+void Engine::fireCommand(int button)
+{
+    std::function<void(TaskbarLyricsCommand)> callback;
+    {
+        std::lock_guard<std::mutex> lock(m_sh.mu);
+        callback = m_sh.onCommand;
+    }
+    Log(L"点了歌词窗口上的第 %d 个按钮", button);
+    if (callback)
+        callback(static_cast<TaskbarLyricsCommand>(button));
+}
+
 void Engine::setWindowVisible(bool on)
 {
     if (!m_lyric || on == m_visible)
         return;
     ShowWindow(m_lyric, on ? SW_SHOWNOACTIVATE : SW_HIDE);
     m_visible = on;
+    if (!on && m_hover)
+    {
+        // 窗口藏起来了，鼠标等于已经不在它上面
+        m_hover = false;
+        m_hoverBtn = -1;
+        m_pressBtn = -1;
+        m_mouseTracked = false;
+    }
     updateFrameTimer();
 }
 
 void Engine::updateFrameTimer()
 {
-    const bool need = m_lyric && m_visible && m_playing && !m_text.empty();
+    // 有歌词、在播放、鼠标没悬停（悬停时画面是按钮，不用每帧重画）才需要定时刷新
+    const bool need = m_lyric && m_visible && m_playing && !m_hover && !m_text.empty();
     if (need && !m_frameTimer)
         m_frameTimer = SetTimer(m_lyric, kFrameTimer, 16, nullptr) != 0;
     else if (!need && m_frameTimer)
@@ -1455,7 +1890,74 @@ LRESULT Engine::onLyric(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_ERASEBKGND:
         return 1;
     case WM_NCHITTEST:
-        return HTCLIENT; // 带着 WS_EX_TRANSPARENT 的分层窗口不参与鼠标命中，到不了这里
+        return HTCLIENT; // 画面上完全透明的地方系统直接让鼠标穿过去，能走到这里说明鼠标压在有内容的像素上
+    case WM_MOUSEMOVE:
+    {
+        // 横坐标带符号（同 GET_X_LPARAM）：多显示器下客户区坐标可能是负的
+        const int mouseX = static_cast<int>(static_cast<short>(LOWORD(lp)));
+        const int button = buttonAt(mouseX);
+        if (!m_mouseTracked)
+        {
+            // 鼠标进来了。登记一下，之后鼠标离开时系统会发 WM_MOUSELEAVE
+            TRACKMOUSEEVENT tme{};
+            tme.cbSize = sizeof(tme);
+            tme.dwFlags = TME_LEAVE;
+            tme.hwndTrack = h;
+            m_mouseTracked = (TrackMouseEvent(&tme) != 0);
+            m_hover = true;
+            m_hoverBtn = button;
+            Log(L"鼠标放到歌词窗口上了：换成按钮");
+            updateFrameTimer();
+            renderOnce();
+        }
+        else if (button != m_hoverBtn)
+        {
+            m_hoverBtn = button;
+            renderOnce(); // 高亮跟着鼠标走
+        }
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        // 悬停登记是一次性的，每次重新进来都要再登记
+        m_hover = false;
+        m_hoverBtn = -1;
+        m_pressBtn = -1;
+        m_mouseTracked = false;
+        Log(L"鼠标离开歌词窗口了：换回歌词");
+        updateFrameTimer();
+        readProgress(); // 悬停期间没按帧读进度，先把最新的拿来，免得歌词回跳一下
+        renderOnce();
+        return 0;
+    case WM_LBUTTONDOWN:
+        if (m_hoverBtn >= 0)
+        {
+            m_pressBtn = m_hoverBtn;
+            renderOnce(); // 画出按下的样子
+        }
+        return 0;
+    case WM_LBUTTONUP:
+    {
+        // 按下和松开是同一个按钮才算点了它（按住拖出去再松开不算）
+        const int clicked = (m_hoverBtn >= 0 && m_hoverBtn == m_pressBtn) ? m_hoverBtn : -1;
+        m_pressBtn = -1;
+        if (m_hover)
+            renderOnce();
+        if (clicked >= 0)
+            fireCommand(clicked);
+        return 0;
+    }
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT)
+        {
+            POINT pt{};
+            GetCursorPos(&pt);
+            ScreenToClient(h, &pt);
+            SetCursor(LoadCursorW(nullptr, buttonAt(pt.x) >= 0 ? IDC_HAND : IDC_ARROW));
+            return TRUE;
+        }
+        break;
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE; // 点它不抢别的窗口的焦点
     case WM_NCDESTROY:
         // 父窗口（任务栏）被销毁时会走到这里
         Log(L"歌词窗口被销毁了");
@@ -1464,6 +1966,10 @@ LRESULT Engine::onLyric(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         m_visible = false;
         m_frameTimer = false;
         m_renderer.reset();
+        m_hover = false;
+        m_hoverBtn = -1;
+        m_pressBtn = -1;
+        m_mouseTracked = false;
         return 0;
     default:
         break;
@@ -1576,6 +2082,59 @@ void TaskbarLyricsWorker::setPlaying(bool playing)
         if (sh.playing == playing)
             return;
         sh.playing = playing;
+    }
+    wake();
+}
+
+void TaskbarLyricsWorker::setPaused(bool paused)
+{
+    Shared &sh = *m_shared;
+    {
+        std::lock_guard<std::mutex> lock(sh.mu);
+        if (sh.paused == paused)
+            return;
+        sh.paused = paused;
+    }
+    wake();
+}
+
+void TaskbarLyricsWorker::setPrevEnabled(bool on)
+{
+    Shared &sh = *m_shared;
+    {
+        std::lock_guard<std::mutex> lock(sh.mu);
+        if (sh.prevEnabled == on)
+            return;
+        sh.prevEnabled = on;
+    }
+    wake();
+}
+
+void TaskbarLyricsWorker::setCommandHandler(const std::function<void(TaskbarLyricsCommand)> &handler)
+{
+    Shared &sh = *m_shared;
+    {
+        std::lock_guard<std::mutex> lock(sh.mu);
+        sh.onCommand = handler;
+    }
+    // 回调是点了按钮才用到的，不用叫醒工作线程
+}
+
+void TaskbarLyricsWorker::setLogo(const unsigned char *bgra, int w, int h)
+{
+    Shared &sh = *m_shared;
+    {
+        std::lock_guard<std::mutex> lock(sh.mu);
+        sh.logo.clear();
+        sh.logoW = 0;
+        sh.logoH = 0;
+        if (bgra && w > 0 && h > 0)
+        {
+            sh.logo.assign(bgra, bgra + static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+            sh.logoW = w;
+            sh.logoH = h;
+        }
+        ++sh.logoSerial;
     }
     wake();
 }
