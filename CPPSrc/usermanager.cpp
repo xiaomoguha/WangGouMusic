@@ -444,12 +444,13 @@ void UserManager::fetchPlaylistDetail(const QString &globalCollectionId, int pag
 }
 
 // 听歌等级/累计听歌时长：查询模式（不带 d_sec/diff_sec）。
+// 带上 nocache：这个接口的 POST 结果服务端会缓存 60 秒，刚同步完时长再看还是旧数
 void UserManager::fetchGradeInfo()
 {
     if (!isLoggedIn())
         return;
     postForm(
-        "/user/grade/info", {{"token", m_token}, {"userid", m_userid}},
+        "/user/grade/info", {{"token", m_token}, {"userid", m_userid}, {"nocache", "1"}},
         [this](QJsonObject root)
         {
             const QJsonObject data = root.value("data").toObject();
@@ -459,6 +460,13 @@ void UserManager::fetchGradeInfo()
         },
         [](QString, int) {}
     );
+}
+
+// 听歌时长同步成功后，用同步响应里的数据刷新界面上的「累计听歌」
+void UserManager::publishGradeInfo(const QVariantMap &data)
+{
+    if (!data.isEmpty())
+        emit gradeInfoReceived(data);
 }
 
 // 登录设备列表（userinfoservice /v2/get_dev）：data.li[] = 正版 App「登录设备管理」的 API 版。

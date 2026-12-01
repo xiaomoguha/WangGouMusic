@@ -53,7 +53,9 @@ public:
     Q_INVOKABLE QVariantMap loadCachedPlaylistDetail(const QString &globalCollectionId);
     Q_INVOKABLE void cacheUserDetail(const QVariantMap &data);
     Q_INVOKABLE QVariantMap loadCachedUserDetail();
-    Q_INVOKABLE void fetchGradeInfo();  // 听歌等级/累计时长查询（标准版协议下上报不记账，仅查询展示）
+    // 听歌等级/累计时长查询（只读展示；时长同步由 ListenTimeReporter 负责，同步成功后用它刷新界面）
+    Q_INVOKABLE void fetchGradeInfo();
+    void publishGradeInfo(const QVariantMap &data);
     // 登录设备列表（= 正版 App 的「账号与设备管理」），只读查询，踢下线暂不做
     Q_INVOKABLE void fetchLoginDevices();
 

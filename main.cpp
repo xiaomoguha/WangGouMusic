@@ -44,6 +44,7 @@
 #include "./CPPSrc/ranklist.h"
 #include "./CPPSrc/albummanager.h"
 #include "./CPPSrc/historymanager.h"
+#include "./CPPSrc/listentimereporter.h"
 #include "./CPPSrc/discovermanager.h"
 #include "./CPPSrc/proxymanager.h"
 #include "./CPPSrc/mvmanager.h"
@@ -258,6 +259,8 @@ int main(int argc, char *argv[])
     playlistCollection.setUserManager(&userManager);
     historyManager.setUserManager(&userManager);
     WebSocketClient websocket(&playlistmanager, &userManager);
+    // 听歌时长上报：按真实播放时间把时长同步到酷狗账号（见类注释）
+    ListenTimeReporter listenTimeReporter(&playlistmanager, &userManager);
     // 一起听 FM 推荐：服务器只发 request_id，客户端用自己的 token 拉 FM 后回传
     QObject::connect(&websocket, &WebSocketClient::fmRecommendationRequested,
                      &personalFM, &PersonalFM::requestRoomRecommendation);
@@ -469,10 +472,14 @@ int main(int argc, char *argv[])
         engine.rootContext()->setContextProperty("trayHandler", trayHandler);
     }
 
-    // 退出时保存播放状态
+    // 退出时保存播放状态；听歌时长结算落盘（没同步完的下次启动接着补）
     QObject::connect(
         &app, &QApplication::aboutToQuit, &playlistmanager,
-        [&playlistmanager]() { playlistmanager.savePlaylistToCache(); }
+        [&playlistmanager, &listenTimeReporter]()
+        {
+            playlistmanager.savePlaylistToCache();
+            listenTimeReporter.flush();
+        }
     );
 
     // 恢复上次播放状态（延迟执行，等 QML 加载完成）
