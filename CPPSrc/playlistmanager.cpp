@@ -226,11 +226,11 @@ PlaylistManager::PlaylistManager(Recommendation *recommendation, QObject *parent
     );
 }
 
-// 歌词逐字动画的自适应刷新频率。消费方（QML 窗口）主动上报可见性：
-// 播放页展开或桌面歌词可见 → 60Hz；都不可见 → 停表。
+// 歌词逐字动画的自适应刷新频率。消费方主动上报可见性：
+// 播放页展开、桌面歌词可见、任务栏歌词在显示 → 60Hz；都不可见 → 停表。
 void PlaylistManager::recomputeLyricFeed()
 {
-    const int hz = (m_playingPageLyricsActive || m_desktopLyricsActive) ? 60 : 0;
+    const int hz = (m_playingPageLyricsActive || m_desktopLyricsActive || m_taskbarLyricsActive) ? 60 : 0;
     if (hz == m_lyricFeedHz)
         return;
     m_lyricFeedHz = hz;
@@ -258,6 +258,14 @@ void PlaylistManager::setDesktopLyricsActive(bool active)
     if (m_desktopLyricsActive == active)
         return;
     m_desktopLyricsActive = active;
+    recomputeLyricFeed();
+}
+
+void PlaylistManager::setTaskbarLyricsActive(bool active)
+{
+    if (m_taskbarLyricsActive == active)
+        return;
+    m_taskbarLyricsActive = active;
     recomputeLyricFeed();
 }
 

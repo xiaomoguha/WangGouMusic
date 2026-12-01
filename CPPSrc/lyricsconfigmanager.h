@@ -31,6 +31,12 @@ class LyricsConfigManager : public QObject
     Q_PROPERTY(QString lyricsColor READ lyricsColor WRITE setLyricsColor NOTIFY configChanged)
     Q_PROPERTY(QString starColor READ starColor WRITE setStarColor NOTIFY configChanged)
     Q_PROPERTY(bool jumpEnabled READ jumpEnabled WRITE setJumpEnabled NOTIFY configChanged)
+    // 任务栏歌词：默认关闭；位置 0 靠右 / 1 靠左 / 2 居中；字号 10–22
+    Q_PROPERTY(bool taskbarEnabled READ taskbarEnabled WRITE setTaskbarEnabled NOTIFY configChanged)
+    Q_PROPERTY(int taskbarAlign READ taskbarAlign WRITE setTaskbarAlign NOTIFY configChanged)
+    Q_PROPERTY(int taskbarFontSize READ taskbarFontSize WRITE setTaskbarFontSize NOTIFY configChanged)
+    // 任务栏歌词已唱部分的颜色：空 = 跟随歌曲封面取色（同播放详情页），否则为 #RRGGBB
+    Q_PROPERTY(QString taskbarColor READ taskbarColor WRITE setTaskbarColor NOTIFY configChanged)
 
 public:
     explicit LyricsConfigManager(QObject *parent = nullptr);
@@ -105,6 +111,22 @@ public:
     {
         return m_jumpEnabled;
     }
+    bool taskbarEnabled() const
+    {
+        return m_taskbarEnabled;
+    }
+    int taskbarAlign() const
+    {
+        return m_taskbarAlign;
+    }
+    int taskbarFontSize() const
+    {
+        return m_taskbarFontSize;
+    }
+    QString taskbarColor() const
+    {
+        return m_taskbarColor;
+    }
 
     // 横向模式 setters
     void setHorizontalX(int value);
@@ -128,6 +150,10 @@ public:
     void setLyricsColor(const QString &value);
     void setStarColor(const QString &value);
     void setJumpEnabled(bool value);
+    void setTaskbarEnabled(bool value);
+    void setTaskbarAlign(int value);
+    void setTaskbarFontSize(int value);
+    void setTaskbarColor(const QString &value);
 
     Q_INVOKABLE void saveConfig();
     Q_INVOKABLE void loadConfig();
@@ -159,6 +185,10 @@ private:
     QString m_lyricsColor;     // 已播歌词颜色，空 = 跟随主题
     QString m_starColor;       // 跳跃歌词(星星+拖尾)颜色，空 = 跟随主题
     bool m_jumpEnabled = true; // 跳跃歌词开关（关=普通刷过，无压扁无星星）
+    bool m_taskbarEnabled   = true;  // 任务栏歌词开关
+    int m_taskbarAlign      = 0;     // 任务栏歌词位置：0 靠右 / 1 靠左 / 2 居中
+    int m_taskbarFontSize   = 14;    // 任务栏歌词字号
+    QString m_taskbarColor;          // 任务栏歌词已唱部分的颜色，空 = 跟随歌曲封面取色
 
     // 屏幕尺寸缓存
     int m_screenWidth  = 1920;

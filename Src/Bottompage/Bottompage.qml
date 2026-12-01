@@ -1281,7 +1281,7 @@ Rectangle {
                 }
             }
 
-            // 歌词
+            // 歌词：点一下弹出小菜单，桌面歌词、任务栏歌词各自一个开关（都持久化）
             Rectangle {
                 id: lyricsBtn
                 width: 32
@@ -1289,6 +1289,10 @@ Rectangle {
                 radius: 16
                 color: lyricsBtnHandler.hovered ? AppTheme.iconButtonHover : "transparent"
                 anchors.verticalCenter: parent.verticalCenter
+                // 任一种歌词开着，图标就高亮
+                readonly property bool anyLyricsOn: !!lyricsConfig
+                                                    && (lyricsConfig.enabled
+                                                        || (lyricsConfig.taskbarEnabled && !!taskbarLyrics && taskbarLyrics.available))
 
                 Image {
                     id: lyricsIcon
@@ -1302,7 +1306,7 @@ Rectangle {
                     layer.enabled: true
                     layer.effect: ColorOverlay {
                         source: lyricsIcon
-                        color: (lyricsConfig && lyricsConfig.enabled) ? AppTheme.accent : (lyricsBtnHandler.hovered ? AppTheme.iconHover : AppTheme.textMuted)
+                        color: lyricsBtn.anyLyricsOn ? AppTheme.accent : (lyricsBtnHandler.hovered ? AppTheme.iconHover : AppTheme.textMuted)
                     }
                 }
 
@@ -1312,15 +1316,100 @@ Rectangle {
                 TapHandler {
                     cursorShape: Qt.PointingHandCursor
                     onTapped: {
-                        if (!lyricsConfig) return
-                        lyricsConfig.enabled = !lyricsConfig.enabled
-                        lyricsConfig.saveConfig()
+                        if (lyricsMenuPopup.visible)
+                            lyricsMenuPopup.close()
+                        else
+                            lyricsMenuPopup.open()
                     }
                 }
 
                 Behavior on color {
                     ColorAnimation {
                         duration: AppTheme.animFast
+                    }
+                }
+
+                Popup {
+                    id: lyricsMenuPopup
+                    // 弹在按钮正上方，右缘和按钮右缘对齐
+                    x: lyricsBtn.width - width
+                    y: -height - 10
+                    width: 196
+                    padding: 8
+                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+                    background: Rectangle {
+                        radius: 12
+                        color: AppTheme.bgCard
+                        border.width: 1
+                        border.color: AppTheme.borderDefault
+                    }
+
+                    enter: Transition {
+                        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: AppTheme.animFast }
+                        NumberAnimation { property: "scale"; from: 0.9; to: 1.0; duration: AppTheme.animFast; easing.type: Easing.OutCubic }
+                    }
+                    exit: Transition {
+                        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 100 }
+                        NumberAnimation { property: "scale"; from: 1.0; to: 0.9; duration: 100 }
+                    }
+
+                    contentItem: Column {
+                        spacing: 2
+                        Repeater {
+                            // 任务栏歌词只在当前任务栏能显示时才列出来
+                            model: (!!taskbarLyrics && taskbarLyrics.available) ? ["桌面歌词", "任务栏歌词"] : ["桌面歌词"]
+                            Item {
+                                id: lyricMenuRow
+                                readonly property bool on: !!lyricsConfig && (index === 0 ? lyricsConfig.enabled : lyricsConfig.taskbarEnabled)
+                                width: lyricsMenuPopup.width - lyricsMenuPopup.padding * 2
+                                height: 40
+
+                                Text {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData
+                                    color: lyricMenuRow.on ? AppTheme.textPrimary : AppTheme.textSecondary
+                                    font.pixelSize: AppTheme.fontSizeBody
+                                    font.family: AppTheme.fontFamily
+                                    Behavior on color { ColorAnimation { duration: AppTheme.animFast } }
+                                }
+                                Rectangle {
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 4
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 38
+                                    height: 22
+                                    radius: 11
+                                    color: lyricMenuRow.on ? AppTheme.accent : Qt.rgba(1, 1, 1, 0.14)
+                                    Behavior on color { ColorAnimation { duration: AppTheme.animFast } }
+                                    Rectangle {
+                                        x: lyricMenuRow.on ? parent.width - width - 3 : 3
+                                        y: 3
+                                        width: 16
+                                        height: 16
+                                        radius: 8
+                                        color: "white"
+                                        Behavior on x {
+                                            NumberAnimation { duration: 200; easing.type: Easing.OutBack; easing.overshoot: 1.35 }
+                                        }
+                                    }
+                                }
+                                HoverHandler { id: lyricMenuRowHover }
+                                TapHandler {
+                                    cursorShape: Qt.PointingHandCursor
+                                    onTapped: {
+                                        if (!lyricsConfig) return
+                                        if (index === 0)
+                                            lyricsConfig.enabled = !lyricsConfig.enabled
+                                        else
+                                            lyricsConfig.taskbarEnabled = !lyricsConfig.taskbarEnabled
+                                        lyricsConfig.saveConfig()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

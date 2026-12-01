@@ -798,6 +798,232 @@ Rectangle {
                 }
             }
 
+            // ===== 任务栏歌词 section（仅 Windows 且任务栏是 Win10 样式时有） =====
+            Rectangle {
+                id: taskbarLyricsSection
+                width: parent.width
+                height: taskbarLyricsCol.implicitHeight + 48
+                radius: AppTheme.radiusLarge
+                color: "transparent"
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.085) }
+                    GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, 0.030) }
+                }
+                border.width: 1
+                border.color: Qt.rgba(1, 1, 1, 0.12)
+                opacity: settingsPage.enterAlpha(2.5)
+                transform: Translate { y: 16 * (1 - settingsPage.enterAlpha(2.5)) }
+                visible: !!taskbarLyrics && taskbarLyrics.supported
+
+                Column {
+                    id: taskbarLyricsCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 24
+                    spacing: 16
+
+                    SectionTitle { text: "任务栏歌词" }
+
+                    // 开关
+                    Item {
+                        width: parent.width
+                        height: 44
+                        Column {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 3
+                            Text {
+                                text: "在任务栏显示歌词"
+                                color: taskbarSwitch._on ? AppTheme.textPrimary : AppTheme.textSecondary
+                                font.pixelSize: AppTheme.fontSizeBodyLg
+                                font.family: AppTheme.fontFamily
+                                Behavior on color { ColorAnimation { duration: AppTheme.animFast } }
+                            }
+                            Text {
+                                text: "显示在任务栏空白处，位置自动避开任务栏上的其它内容"
+                                color: AppTheme.textMuted
+                                font.pixelSize: AppTheme.fontSizeCaption
+                                font.family: AppTheme.fontFamily
+                            }
+                        }
+                        Rectangle {
+                            id: taskbarSwitch
+                            readonly property bool _on: !!lyricsConfig && lyricsConfig.taskbarEnabled
+                            width: 46; height: 26; radius: 13
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: _on ? AppTheme.accent : Qt.rgba(1, 1, 1, 0.14)
+                            border.width: 1
+                            border.color: _on ? AppTheme.accent
+                                              : (taskbarSwitchHover.hovered ? Qt.rgba(1, 1, 1, 0.30) : Qt.rgba(1, 1, 1, 0.18))
+                            scale: taskbarSwitchHover.hovered ? 1.06 : 1
+                            Behavior on color { ColorAnimation { duration: AppTheme.animFast } }
+                            Behavior on border.color { ColorAnimation { duration: AppTheme.animFast } }
+                            Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                            Rectangle {
+                                x: taskbarSwitch._on ? parent.width - width - 3 : 3
+                                y: 3; width: 20; height: 20; radius: 10; color: "white"
+                                Behavior on x {
+                                    NumberAnimation { duration: 240; easing.type: Easing.OutBack; easing.overshoot: 1.35 }
+                                }
+                            }
+                            HoverHandler { id: taskbarSwitchHover }
+                            TapHandler {
+                                cursorShape: Qt.PointingHandCursor
+                                onTapped: {
+                                    if (!lyricsConfig) return
+                                    lyricsConfig.taskbarEnabled = !lyricsConfig.taskbarEnabled
+                                    lyricsConfig.saveConfig()
+                                }
+                            }
+                        }
+                    }
+
+                    SoftDivider {}
+
+                    // 位置：靠右 / 居中 / 靠左
+                    Item {
+                        width: parent.width
+                        height: 30
+                        Text {
+                            text: "位置"
+                            color: AppTheme.textPrimary
+                            font.pixelSize: AppTheme.fontSizeBodyLg
+                            font.family: AppTheme.fontFamily
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Row {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 8
+                            Repeater {
+                                model: [{ t: "靠右", v: 0 }, { t: "居中", v: 2 }, { t: "靠左", v: 1 }]
+                                delegate: Rectangle {
+                                    id: taskbarAlignChip
+                                    required property var modelData
+                                    readonly property bool _on: !!lyricsConfig && lyricsConfig.taskbarAlign === modelData.v
+                                    width: 56; height: 30; radius: 15
+                                    color: _on ? AppTheme.accent
+                                                : (alignHover.hovered ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(1, 1, 1, 0.04))
+                                    border.width: 1
+                                    border.color: _on ? AppTheme.accent
+                                                      : (alignHover.hovered ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(1, 1, 1, 0.14))
+                                    scale: alignTap.pressed ? 0.95 : (alignHover.hovered ? 1.04 : 1)
+                                    Behavior on color { ColorAnimation { duration: AppTheme.animFast } }
+                                    Behavior on border.color { ColorAnimation { duration: AppTheme.animFast } }
+                                    Behavior on scale {
+                                        NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.5 }
+                                    }
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.t
+                                        font.family: AppTheme.fontFamily
+                                        font.pixelSize: AppTheme.fontSizeSmall
+                                        color: taskbarAlignChip._on ? "white"
+                                                                : (alignHover.hovered ? AppTheme.textPrimary : AppTheme.textSecondary)
+                                        Behavior on color { ColorAnimation { duration: AppTheme.animFast } }
+                                    }
+                                    HoverHandler { id: alignHover }
+                                    TapHandler {
+                                        id: alignTap
+                                        cursorShape: Qt.PointingHandCursor
+                                        onTapped: {
+                                            if (!lyricsConfig) return
+                                            lyricsConfig.taskbarAlign = modelData.v
+                                            lyricsConfig.saveConfig()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SoftDivider {}
+
+                    // 字号
+                    Column {
+                        width: parent.width
+                        spacing: 8
+                        Item {
+                            width: parent.width; height: 16
+                            Text {
+                                text: "字号"
+                                color: AppTheme.textSecondary
+                                font.pixelSize: AppTheme.fontSizeBody
+                                font.family: AppTheme.fontFamily
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            Text {
+                                text: lyricsConfig ? lyricsConfig.taskbarFontSize + " px" : ""
+                                color: AppTheme.textPrimary
+                                font.pixelSize: AppTheme.fontSizeBody
+                                font.bold: true
+                                font.family: AppTheme.fontFamily
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+                        Slider {
+                            id: taskbarFontSlider
+                            width: parent.width
+                            height: 34
+                            from: 11; to: 20; stepSize: 1
+                            Binding on value { value: lyricsConfig ? lyricsConfig.taskbarFontSize : 14; restoreMode: Binding.RestoreBindingOrValue }
+                            onMoved: {
+                                if (!lyricsConfig) return
+                                lyricsConfig.taskbarFontSize = Math.round(value)
+                                lyricsConfig.saveConfig()
+                            }
+                            background: Rectangle {
+                                implicitHeight: 6
+                                x: taskbarFontSlider.leftPadding
+                                y: taskbarFontSlider.topPadding + taskbarFontSlider.availableHeight / 2 - height / 2
+                                width: taskbarFontSlider.availableWidth
+                                height: 6
+                                radius: 3
+                                color: Qt.rgba(1, 1, 1, 0.10)
+                                Rectangle {
+                                    width: parent.width * taskbarFontSlider.visualPosition
+                                    height: parent.height
+                                    radius: parent.radius
+                                    color: AppTheme.accent
+                                }
+                            }
+                            handle: Rectangle {
+                                implicitWidth: 18
+                                implicitHeight: 18
+                                x: taskbarFontSlider.leftPadding + taskbarFontSlider.visualPosition * (taskbarFontSlider.availableWidth - width)
+                                y: taskbarFontSlider.topPadding + taskbarFontSlider.availableHeight / 2 - height / 2
+                                width: 18
+                                height: 18
+                                radius: 9
+                                color: "white"
+                                border.width: 2
+                                border.color: AppTheme.accent
+                            }
+                        }
+                    }
+
+                    SoftDivider {}
+
+                    // 已唱部分的颜色：默认「跟随封面取色」（和播放详情页同一个取色），也可以选预设色或自定义
+                    ColorField {
+                        width: parent.width
+                        label: "已唱部分的颜色"
+                        followLabel: "跟随封面取色"
+                        colorValue: lyricsConfig ? lyricsConfig.taskbarColor : ""
+                        onColorEdited: function(hex) {
+                            if (!lyricsConfig) return
+                            lyricsConfig.taskbarColor = hex // 空 = 跟随封面取色
+                            lyricsConfig.saveConfig()
+                        }
+                    }
+                }
+            }
+
             // ===== 服务器 section =====
             Rectangle {
                 id: serverSection

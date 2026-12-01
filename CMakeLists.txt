@@ -61,6 +61,7 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
         CPPSrc/albummanager.cpp CPPSrc/albummanager.h
         CPPSrc/historymanager.cpp CPPSrc/historymanager.h
         CPPSrc/listentimereporter.cpp CPPSrc/listentimereporter.h
+        CPPSrc/taskbarlyrics.cpp CPPSrc/taskbarlyrics.h
         CPPSrc/discovermanager.cpp CPPSrc/discovermanager.h
         CPPSrc/proxymanager.cpp CPPSrc/proxymanager.h
         CPPSrc/mvmanager.cpp CPPSrc/mvmanager.h
@@ -74,12 +75,14 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
         icons.qrc
         ${FONT_RESOURCES}
     )
-    # Windows 应用程序图标 + 系统媒体传输控件(SMTC)
+    # Windows 应用程序图标 + 系统媒体传输控件(SMTC) + 任务栏歌词（原生窗口 + D2D/DirectWrite）
     if(WIN32)
         target_sources(WangGouMusic PRIVATE app.rc
-                        CPPSrc/NowPlayingMediaController_win.cpp)
+                        CPPSrc/NowPlayingMediaController_win.cpp
+                        CPPSrc/taskbarlyrics_win.cpp)
         # C++/WinRT 激活符号(RoActivateInstance 等)在 runtimeobject.lib
         target_link_libraries(WangGouMusic PRIVATE runtimeobject)
+        target_link_libraries(WangGouMusic PRIVATE d2d1 dwrite d3d11 dxgi ole32 oleaut32 oleacc dwmapi user32 gdi32)
     endif()
     # 非 macOS 平台也需要头文件以触发 AUTOMOC（#else 分支有 Q_OBJECT）
     if(NOT APPLE)

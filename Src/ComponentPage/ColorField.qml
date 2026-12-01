@@ -11,6 +11,8 @@ Item {
 
     property string colorValue: ""
     property string label: "颜色"
+    // 第一颗「自动」按钮的文字（默认「跟随主题」；任务栏歌词那里是「跟随封面取色」）
+    property string followLabel: "跟随主题"
     signal colorEdited(string hex)
 
     readonly property var presets: [
@@ -80,7 +82,7 @@ Item {
                 Text {
                     id: followLbl
                     anchors.centerIn: parent
-                    text: "跟随主题"
+                    text: root.followLabel
                     font.pixelSize: AppTheme.fontSizeSmall
                     color: root.followTheme ? "white" : (followHover.hovered ? AppTheme.textPrimary : AppTheme.textSecondary)
                     Behavior on color { ColorAnimation { duration: AppTheme.animFast } }

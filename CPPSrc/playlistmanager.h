@@ -95,6 +95,8 @@ public:
     // 桌面歌词窗口可见 → 60Hz（与播放页一致），都不可见 → 定时器停止
     Q_INVOKABLE void setPlayingPageLyricsActive(bool active);
     Q_INVOKABLE void setDesktopLyricsActive(bool active);
+    // 任务栏歌词（TaskbarLyrics 在用）：开着且有歌词可显示时上报 true，同样按 60Hz 刷新
+    Q_INVOKABLE void setTaskbarLyricsActive(bool active);
     bool isUiIdle() const { return m_uiIdle; }
     void setUiIdle(bool idle);
     Q_INVOKABLE void addSong(const SongInfo &song);
@@ -267,6 +269,7 @@ private:
     // 歌词动画消费方可见性（QML 上报）：决定 16ms 定时器跑不跑/跑多快
     bool m_playingPageLyricsActive = false;
     bool m_desktopLyricsActive     = false;
+    bool m_taskbarLyricsActive     = false;
     int m_lyricFeedHz              = 0; // 当前实际刷新频率：60=任一歌词消费方可见 / 0=停
     bool m_uiIdle                  = false; // 窗口被遮蔽/应用失焦（QML 同步）：停进度条 UI 发射
     void recomputeLyricFeed();

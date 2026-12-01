@@ -73,6 +73,10 @@ void LyricsConfigManager::saveConfig()
     config["lyricsColor"] = m_lyricsColor;
     config["starColor"]   = m_starColor;
     config["jumpEnabled"] = m_jumpEnabled;
+    config["taskbarEnabled"]  = m_taskbarEnabled;
+    config["taskbarAlign"]    = m_taskbarAlign;
+    config["taskbarFontSize"] = m_taskbarFontSize;
+    config["taskbarColor"]    = m_taskbarColor;
 
     // 写入文件
     QString filePath = getConfigFilePath();
@@ -144,6 +148,10 @@ void LyricsConfigManager::loadConfig()
         m_lyricsColor = config["lyricsColor"].toString(m_lyricsColor);
         m_starColor   = config["starColor"].toString(m_starColor);
         m_jumpEnabled = config["jumpEnabled"].toBool(m_jumpEnabled);
+        m_taskbarEnabled  = config["taskbarEnabled"].toBool(m_taskbarEnabled);
+        m_taskbarAlign    = config["taskbarAlign"].toInt(m_taskbarAlign);
+        m_taskbarFontSize = config["taskbarFontSize"].toInt(m_taskbarFontSize);
+        m_taskbarColor    = config["taskbarColor"].toString(m_taskbarColor);
 
         qDebug() << "歌词配置已加载:" << filePath;
         emit configChanged();
@@ -173,6 +181,10 @@ void LyricsConfigManager::resetToDefaults()
     m_lyricsColor.clear();
     m_starColor.clear();
     m_jumpEnabled = true;
+    m_taskbarEnabled  = true; // 任务栏歌词开关（和桌面歌词一样默认打开）
+    m_taskbarAlign    = 0;
+    m_taskbarFontSize = 14;
+    m_taskbarColor.clear(); // 空 = 跟随封面取色
 
     emit configChanged();
 }
@@ -307,6 +319,40 @@ void LyricsConfigManager::setJumpEnabled(bool value)
     if (m_jumpEnabled != value)
     {
         m_jumpEnabled = value;
+        emit configChanged();
+    }
+}
+void LyricsConfigManager::setTaskbarEnabled(bool value)
+{
+    if (m_taskbarEnabled != value)
+    {
+        m_taskbarEnabled = value;
+        emit configChanged();
+    }
+}
+void LyricsConfigManager::setTaskbarAlign(int value)
+{
+    value = qBound(0, value, 2);
+    if (m_taskbarAlign != value)
+    {
+        m_taskbarAlign = value;
+        emit configChanged();
+    }
+}
+void LyricsConfigManager::setTaskbarFontSize(int value)
+{
+    value = qBound(10, value, 22);
+    if (m_taskbarFontSize != value)
+    {
+        m_taskbarFontSize = value;
+        emit configChanged();
+    }
+}
+void LyricsConfigManager::setTaskbarColor(const QString &value)
+{
+    if (m_taskbarColor != value)
+    {
+        m_taskbarColor = value;
         emit configChanged();
     }
 }
