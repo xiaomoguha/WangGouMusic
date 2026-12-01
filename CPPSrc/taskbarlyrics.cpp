@@ -226,9 +226,10 @@ void TaskbarLyrics::checkStatus()
 #endif
 }
 
+// 下面三个函数只在 Windows 上有声明（头文件里在 Q_OS_WIN 里），定义也要包起来，否则 macOS 编译不过
+#ifdef Q_OS_WIN
 void TaskbarLyrics::setupWorker()
 {
-#ifdef Q_OS_WIN
     if (!m_worker)
         return;
     m_worker->setCommandHandler([this](TaskbarLyricsCommand cmd) {
@@ -240,21 +241,17 @@ void TaskbarLyrics::setupWorker()
         m_worker->setLogo(logo.bgra.data(), logo.w, logo.h);
     // 刚建好的线程还不知道现在是什么模式
     m_worker->setPrevEnabled(m_pm && m_pm->property("type").toInt() != 1);
-#endif
 }
 
 void TaskbarLyrics::onModeChanged()
 {
-#ifdef Q_OS_WIN
     // 和底栏一致：一起听（type == 1）没有上一曲
     if (m_worker && m_pm)
         m_worker->setPrevEnabled(m_pm->property("type").toInt() != 1);
-#endif
 }
 
 void TaskbarLyrics::runCommand(TaskbarLyricsCommand cmd)
 {
-#ifdef Q_OS_WIN
     if (!m_pm)
         return;
     // 和底栏的三个按钮保持一致：一起听没有上一曲；一起听的下一曲发给房间；播放暂停只影响本机
@@ -283,8 +280,8 @@ void TaskbarLyrics::runCommand(TaskbarLyricsCommand cmd)
         }
         break;
     }
-#endif
 }
+#endif // Q_OS_WIN
 
 void TaskbarLyrics::pushLine()
 {
