@@ -1314,6 +1314,8 @@ Rectangle {
                     id: lyricsBtnHandler
                 }
                 TapHandler {
+                    // 按下就独占这次点击：不然下面的页面（比如歌曲行）也会同时收到这次点击
+                    gesturePolicy: TapHandler.WithinBounds
                     cursorShape: Qt.PointingHandCursor
                     onTapped: {
                         if (lyricsMenuPopup.visible)
@@ -1343,6 +1345,10 @@ Rectangle {
                         color: AppTheme.bgCard
                         border.width: 1
                         border.color: AppTheme.borderDefault
+                        // 菜单自己的范围里（包括四周的留白）按下要被接住，不能漏给下面的页面
+                        MouseArea {
+                            anchors.fill: parent
+                        }
                     }
 
                     enter: Transition {
@@ -1396,10 +1402,12 @@ Rectangle {
                                         }
                                     }
                                 }
-                                HoverHandler { id: lyricMenuRowHover }
-                                TapHandler {
+                                // 用 MouseArea 接点击（不用 TapHandler）：MouseArea 一按下就独占这次点击，
+                                // 不会同时漏给菜单下面的歌曲行
+                                MouseArea {
+                                    anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onTapped: {
+                                    onClicked: {
                                         if (!lyricsConfig) return
                                         if (index === 0)
                                             lyricsConfig.enabled = !lyricsConfig.enabled
