@@ -466,19 +466,9 @@ Item {
                                         return
                                     }
                                     if (songs.count > 0) {
-                                        playlistmanager.clearPlaylist()
-                                        for (var i = 0; i < songs.count; i++) {
-                                            var s = songs.get(i)
-                                            playlistmanager.addSong({
-                                                "songname": s.songname,
-                                                "songhash": s.songhash,
-                                                "singername": s.singername,
-                                                "union_cover": s.union_cover,
-                                                "album_name": s.album_name,
-                                                "duration": s.duration
-                                            })
-                                        }
-                                        playlistmanager.playSongbyindex(0)
+                                        // 一次性建队：逐首 addSong 每首都会写一次播放列表缓存、刷新一次队列模型，
+                                        // 几百首就要卡住几秒
+                                        BasicConfig.playSongsAtOnce(playlistmanager, songs, 0)
                                         BasicConfig.emitSongAdded("正在播放: " + playlistName)
                                     }
                                 }

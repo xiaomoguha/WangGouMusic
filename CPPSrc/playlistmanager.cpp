@@ -6,6 +6,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDebug>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QRandomGenerator>
 #include <QMediaDevices>
@@ -733,6 +734,8 @@ void PlaylistManager::playPlaylistFromSource(
     cancelClimaxPreview();
     if (type != LOCAL)
         return; // 一起听模式不处理
+    QElapsedTimer buildTimer;
+    buildTimer.start();
     m_lazySourceId = sourceId;
     m_lazyTotal    = totalCount;
     m_lazyFetching = false;
@@ -764,6 +767,8 @@ void PlaylistManager::playPlaylistFromSource(
     if (localIndex < 0)
         localIndex = 0;
     playSongbyindex(localIndex);
+    // 建队耗时（含写缓存、刷新队列模型和 QML 对 playlistUpdated 的同步处理），排查卡顿时看这行
+    qDebug() << "[PlaylistManager] 一次性建队" << songs.size() << "首，用时" << buildTimer.elapsed() << "ms";
     // 双击播放不再立即级联拉全量（每次双击都拉一遍剩余页对风控不友好）：
     // 剩余页由 tryLazyLoadMore（播放临近已加载末尾）/ requestMoreSourceTracks
 }
