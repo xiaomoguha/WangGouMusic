@@ -50,6 +50,9 @@ Item {
 
     HoverHandler { id: hover }
     TapHandler {
+        // 按下就独占这次点击。默认策略下按下不独占，同一次点击会漏给菜单下面的歌曲行
+        //（单击播放的页面上，点一下菜单项会顺手播了压在下面的歌）
+        gesturePolicy: TapHandler.WithinBounds
         cursorShape: Qt.PointingHandCursor
         onTapped: root.clicked()
     }

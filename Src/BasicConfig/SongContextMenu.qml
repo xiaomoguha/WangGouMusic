@@ -221,6 +221,8 @@ Popup {
         color: AppTheme.bgOverlay
         border.color: AppTheme.dialogBorder
         border.width: 1
+        // 吃掉落在菜单留白和边框上的点击，避免漏给下面的歌曲行
+        MouseArea { anchors.fill: parent }
     }
 
     enter: Transition {
