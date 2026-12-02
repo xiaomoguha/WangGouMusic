@@ -6,6 +6,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDebug>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QRandomGenerator>
@@ -1161,6 +1162,19 @@ void PlaylistManager::setposistion(float positionvalue)
     cancelClimaxPreview();
     qint64 position                   = positionvalue * m_player->duration();
     QMediaPlayer::PlaybackState state = m_player->playbackState();
+    if (deferSeekIfFlacDownloading(position))
+    {
+        // 无损文件还在下载：先记下目标，下载完成后跳过去。
+        // 暂停状态下拖进度条 = 想听：先从当前位置恢复播放（暂停时音量淡出到了 0，要淡入）
+        if (state != QMediaPlayer::PlayingState && m_player->source().isValid())
+        {
+            m_player->play();
+            m_isPaused = false;
+            emit isPausedChanged();
+            fadeInVolume();
+        }
+        return;
+    }
     if (state == QMediaPlayer::PlayingState)
     {
         m_player->setPosition(position);
@@ -1442,6 +1456,12 @@ void PlaylistManager::downloadAndStream(
     const qint64 seekBytes = seekPercent > 0 && m_totalDownloadBytes > 0
                                  ? static_cast<qint64>(seekPercent * m_totalDownloadBytes)
                                  : 0;
+    // 需要续播的无损文件：等整个文件下完再开播（mp3 仍是「下到目标位置就播」）。
+    // Qt 自带的 FFmpeg 在「还在写入的 FLAC」里 seek 会偶发崩溃（0xC0000005）：它 seek 时会先从文件
+    // 末尾往前读时间戳，读到下载末尾做了一次 flush，这时文件又长出新数据，FLAC 解析器状态就乱了。
+    // 所以 flac 只要需要 seek（seekPercent > 0）就等下载完成，由 finished 回调在完整文件上开播并跳转。
+    const bool waitFullDownload =
+        seekPercent > 0 && cacheFilePath.endsWith(QLatin1String(".flac"), Qt::CaseInsensitive);
     // 登记下载中文件：退出时析构删除半截（见 ~PlaylistManager）
     m_activeDownloadFiles.insert(cacheFilePath);
     // 代际递增：同路径若有在途旧下载，其回调将检测到被接管并静默退出
@@ -1467,7 +1487,7 @@ void PlaylistManager::downloadAndStream(
             // 达到阈值且尚未开始播放 -> 设置源并播放
             // 续播时额外要求 seek 目标字节已下载到位（flac 2MB 阈值 < 3 分钟处的 ~12MB）
             QFileInfo fi(cacheFilePath);
-            if (fi.size() >= startThreshold && m_player->source().isEmpty()
+            if (fi.size() >= startThreshold && m_player->source().isEmpty() && !waitFullDownload
                 && (seekBytes == 0 || fi.size() >= seekBytes))
             {
                 m_player->setSource(QUrl::fromLocalFile(cacheFilePath));
@@ -1599,9 +1619,17 @@ void PlaylistManager::downloadAndStream(
             }
             qDebug() << "下载完成:" << cacheFilePath;
 
-            // 文件太小未触发阈值时，手动设置源并播放（一起听场景需要）
+            // 播放器还没有源时手动设置源并播放：文件太小没达到开播阈值、无损等下载完成（见 waitFullDownload）、
+            // 一起听场景都需要
             if (m_player->source().isEmpty() && QFile::exists(cacheFilePath))
             {
+                // 全新开播：以 seekPercent 为准，丢掉可能残留的旧推迟记录
+                if (m_deferredSeekPos >= 0
+                    && QDir::cleanPath(m_deferredSeekPath) == QDir::cleanPath(cacheFilePath))
+                {
+                    m_deferredSeekPos = -1;
+                    m_deferredSeekPath.clear();
+                }
                 m_player->setSource(QUrl::fromLocalFile(cacheFilePath));
                 if (seekPercent > 0)
                 {
@@ -1630,6 +1658,8 @@ void PlaylistManager::downloadAndStream(
                 if (onStreamStart)
                     onStreamStart();
             }
+            // 下载期间被推迟的进度跳转（无损文件没下完时拖了进度条）：文件已完整，现在跳过去
+            runDeferredSeek(cacheFilePath);
 
             // 释放本次下载资源（避免累积泄漏）
             reply->deleteLater();
@@ -1680,6 +1710,9 @@ void PlaylistManager::startPlayback(const SongInfo &song)
     // 停止播放器，防止文件句柄未释放
     m_player->stop();
     m_player->setSource(QUrl());
+    // 上一首遗留的「等无损下载完成再跳转」作废
+    m_deferredSeekPos = -1;
+    m_deferredSeekPath.clear();
 
     // 重置下载状态
     m_downloadProgress   = 1.0;
@@ -3553,7 +3586,48 @@ void PlaylistManager::seekToPercent(double percent)
     if (m_player->duration() > 0)
     {
         qint64 targetPos = static_cast<qint64>(percent * m_player->duration());
+        if (deferSeekIfFlacDownloading(targetPos))
+            return;
         m_player->setPosition(targetPos);
+    }
+}
+
+bool PlaylistManager::deferSeekIfFlacDownloading(qint64 targetPos)
+{
+    const QString path = QDir::cleanPath(m_player->source().toLocalFile());
+    if (path.isEmpty() || !path.endsWith(QLatin1String(".flac"), Qt::CaseInsensitive))
+        return false;
+    bool downloading = false;
+    for (const QString &active : std::as_const(m_activeDownloadFiles))
+    {
+        if (QDir::cleanPath(active) == path)
+        {
+            downloading = true;
+            break;
+        }
+    }
+    if (!downloading)
+        return false;
+
+    m_deferredSeekPath = path;
+    m_deferredSeekPos  = targetPos;
+    qDebug() << "无损文件还在下载，等下载完成后再跳转到:" << targetPos << "ms";
+    return true;
+}
+
+void PlaylistManager::runDeferredSeek(const QString &cacheFilePath)
+{
+    if (m_deferredSeekPos < 0 || QDir::cleanPath(cacheFilePath) != m_deferredSeekPath)
+        return;
+    const qint64 pos  = m_deferredSeekPos;
+    m_deferredSeekPos = -1;
+    m_deferredSeekPath.clear();
+    // 用户已经切到别的歌就不跳了
+    if (m_player->source().isValid()
+        && QDir::cleanPath(m_player->source().toLocalFile()) == QDir::cleanPath(cacheFilePath))
+    {
+        qDebug() << "无损文件下载完成，跳转到之前选的位置:" << pos << "ms";
+        m_player->setPosition(pos);
     }
 }
 

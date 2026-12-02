@@ -169,6 +169,10 @@ public:
         const QString &coverUrl, const QString &albumName, const QString &duration, const QString &mxid = QString()
     );
     Q_INVOKABLE void seekToPercent(double percent);
+    // 还在下载的 FLAC 里不能 seek：Qt 自带的 FFmpeg 在这种文件里 seek 会偶发崩溃（0xC0000005）。
+    // 目标位置先记下来，等文件下载完成再跳（runDeferredSeek）。
+    bool deferSeekIfFlacDownloading(qint64 targetPos);
+    void runDeferredSeek(const QString &cacheFilePath);
     void setPaused(bool paused);
     void setTogetherSeekPercent(double percent);
     double togetherSeekPercent() const;
@@ -261,6 +265,9 @@ private:
     QString m_duration = "00:00";
     // 音质切换续播：setQuality 换源时记录当前进度，startPlayback 新源就绪后 seek 到该位置（-1 = 无续播）
     float m_resumePercentAfterSwitch = -1.0f;
+    // 被推迟的 seek（无损文件还在下载时拖了进度条）：等这个文件下载完成再跳
+    QString m_deferredSeekPath;       // 被推迟的 seek 所属的文件（空 = 没有）
+    qint64 m_deferredSeekPos  = -1;   // 目标位置（毫秒）
     void updatePlaybackProgress(qint64 position);
     // 逐字进度刷新：本地文件播放 positionChanged 实测仅 ~11Hz（无损缓存）、网络流 ~20Hz，
     // 不足以驱动 60fps 动画——16ms 定时器按真实播放位置重算补足。渲染已优化
