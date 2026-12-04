@@ -7,6 +7,7 @@
 // macOS 26+ 原生 NSStatusItem 托盘桥（仅 APPLE 平台生效）
 
 // 安装原生托盘项（图标从 qrc 资源路径读取）。重复调用会先移除旧项。
+// 进程里有菜单栏歌词的状态项时，图标和菜单挂到它上面（和歌词一个整体），不再单独占一个状态项
 void macInstallNativeTrayItem(const QString &iconResourcePath,
                               const QString &tooltip,
                               std::function<void()> onShow,

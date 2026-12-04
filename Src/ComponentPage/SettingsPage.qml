@@ -846,7 +846,7 @@ Rectangle {
                             }
                             Text {
                                 text: taskbarLyricsSection.isMac
-                                      ? "显示在系统菜单栏，鼠标放上去可切歌、暂停；菜单栏空间不足时系统会暂时隐藏它"
+                                      ? "和应用图标一起显示在系统菜单栏，鼠标放到歌词上可切歌、暂停，点图标弹出托盘菜单；菜单栏空间不足时系统会暂时隐藏它"
                                       : "显示在任务栏空白处，位置自动避开任务栏上的其它内容"
                                 color: AppTheme.textMuted
                                 font.pixelSize: AppTheme.fontSizeCaption

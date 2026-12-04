@@ -145,7 +145,7 @@ WangGouMusic/
 │   ├── mvmanager.*             # MV
 │   ├── historymanager.*        # 听歌历史（本地 + 云端）
 │   ├── listentimereporter.*    # 听歌时长上报（向酷狗上报播放事件）
-│   ├── taskbarlyrics*          # 任务栏/菜单栏歌词（_win.cpp 挂进 Windows 任务栏；_mac.mm 放进 macOS 菜单栏）
+│   ├── taskbarlyrics*          # 任务栏/菜单栏歌词（_win.cpp 挂进 Windows 任务栏；_mac.mm 放进 macOS 菜单栏，macOS 26+ 上托盘图标也挂在它上面）
 │   ├── songcomments.*          # 歌曲评论
 │   ├── usermanager.*           # 用户登录 / Token 管理
 │   ├── serveradminmanager.*    # 服务器共享 Token 管理
@@ -155,7 +155,7 @@ WangGouMusic/
 │   ├── trayhandler.*           # 系统托盘
 │   ├── lyricsconfigmanager.*   # 歌词 / 桌面歌词配置持久化
 │   ├── NowPlayingMediaController.*   # 系统媒体控制（macOS / Windows）
-│   ├── macoswindow.* / mactrayitem.* # macOS 窗口层级 / 托盘
+│   ├── macoswindow.* / mactrayitem.* / trayhost_mac.h  # macOS 窗口层级 / 托盘（图标 + 菜单挂进菜单栏歌词的状态项）
 │   ├── CrashHandler.*          # 崩溃捕获与日志
 │   ├── PlaylistCacheStore.*    # 缓存目录管理
 │   ├── proxymanager.*          # 进程级网络代理

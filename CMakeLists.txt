@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(网狗音乐 VERSION 0.8.5 LANGUAGES CXX)
+project(网狗音乐 VERSION 0.8.6 LANGUAGES CXX)
 
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
@@ -96,7 +96,7 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
         target_sources(WangGouMusic PRIVATE CPPSrc/macoswindow.mm CPPSrc/macoswindow.h
                         CPPSrc/NowPlayingMediaController.mm CPPSrc/NowPlayingMediaController.h
                         CPPSrc/mactrayitem.mm CPPSrc/mactrayitem.h
-                        CPPSrc/taskbarlyrics_mac.mm)
+                        CPPSrc/taskbarlyrics_mac.mm CPPSrc/trayhost_mac.h)
         # 菜单栏歌词：状态项和歌词视图是 ObjC 对象 + block，只这个文件按 ARC 编译（其它 .mm 不动）
         set_source_files_properties(CPPSrc/taskbarlyrics_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
         set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/cmake_wanggou.icns PROPERTIES

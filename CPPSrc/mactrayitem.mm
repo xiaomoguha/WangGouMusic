@@ -2,6 +2,7 @@
 #import <objc/runtime.h>
 #import <UserNotifications/UserNotifications.h>
 #include "mactrayitem.h"
+#include "trayhost_mac.h"
 
 #include <QFile>
 
@@ -92,25 +93,18 @@ void macInstallNativeTrayItem(const QString &iconResourcePath,
 {
     macRemoveNativeTrayItem();
 
-    NSStatusItem *item = [[NSStatusBar systemStatusBar]
-        statusItemWithLength:NSVariableStatusItemLength];
-
     // 图标从 qrc 资源读出再喂 NSData（AppKit 不认识 ":/" 路径）
+    NSImage *img = nil;
     QFile f(iconResourcePath);
     if (f.open(QIODevice::ReadOnly)) {
         const QByteArray bytes = f.readAll();
-        NSImage *img = [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes.constData()
-                                                                    length:bytes.size()]];
+        img = [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes.constData()
+                                                       length:bytes.size()]];
         if (img) {
             [img setSize:NSMakeSize(18, 18)];
-            item.button.image = img;
         }
     }
-    if (tooltip.isEmpty()) {
-        item.button.toolTip = @"网狗音乐";
-    } else {
-        item.button.toolTip = tooltip.toNSString();
-    }
+    NSString *tip = tooltip.isEmpty() ? @"网狗音乐" : tooltip.toNSString();
 
     WGMTrayMenuTarget *target = [[WGMTrayMenuTarget alloc] init];
     target.showHandler = ^{ onShow(); };
@@ -131,6 +125,17 @@ void macInstallNativeTrayItem(const QString &iconResourcePath,
     quitItem.target = target;
     [menu addItem:quitItem];
 
+    // 优先挂到菜单栏歌词的状态项里：应用图标画在歌词左边，点图标弹这个菜单，⌘ 拖动时一起走。
+    // 没有歌词项可挂（菜单栏歌词没建）才自己占一个状态项
+    if (WGMAttachTrayToMenubarLyrics(img, tip, menu, target)) {
+        g_menuTarget = target; // 全局持有，退出时摘掉用
+        return;
+    }
+
+    NSStatusItem *item = [[NSStatusBar systemStatusBar]
+        statusItemWithLength:NSVariableStatusItemLength];
+    item.button.image = img;
+    item.button.toolTip = tip;
     item.menu = menu;
     g_menuTarget = target; // 全局持有，target 与菜单同生命周期
     g_statusItem = item;
@@ -138,11 +143,13 @@ void macInstallNativeTrayItem(const QString &iconResourcePath,
 
 void macRemoveNativeTrayItem()
 {
+    // 挂在菜单栏歌词项上的那份先摘掉
+    WGMDetachTrayFromMenubarLyrics();
     if (g_statusItem) {
         [[NSStatusBar systemStatusBar] removeStatusItem:g_statusItem];
         g_statusItem = nil;
-        g_menuTarget = nil;
     }
+    g_menuTarget = nil;
 }
 
 void macShowNotification(const QString &title, const QString &message)
