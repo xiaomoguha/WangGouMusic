@@ -1293,6 +1293,11 @@ qint64 PlaylistManager::playerDuration() const
     return m_player->duration();
 }
 
+qint64 PlaylistManager::playerPosition() const
+{
+    return m_player->position();
+}
+
 QList<SongInfo> PlaylistManager::playlist()
 {
     return m_playlist;

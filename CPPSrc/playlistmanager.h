@@ -147,6 +147,7 @@ public:
     QString climaxPreviewHash() const { return m_climaxPreviewHash; }
     qreal volume() const { return m_audioOutput ? m_audioOutput->volume() : 0.0; }
     qint64 playerDuration() const;
+    qint64 playerPosition() const; // 播放器当前位置（毫秒）：听歌上报判断「是不是其实已经听到末尾」用
     SongListModel *playlistModel();
     QList<SongInfo> playlist();
     SongListModel *togetherplaylistModel();

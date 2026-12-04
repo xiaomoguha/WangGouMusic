@@ -26,6 +26,7 @@ constexpr int    kMaxSyncFailures = 3;           // 增量同步连续被拒这�
 constexpr int    kTimeoutMs       = 15000;
 constexpr int    kExitWaitMs      = 3000;        // 退出时等 end 发出去的时间上限
 constexpr qint64 kOpenSaveMs      = 10 * 1000;   // 正在听的这首，每隔这么久把进度记一次到本地
+constexpr qint64 kCompleteTailMs  = 5 * 1000;    // 离歌曲末尾不到这么久时被切走（一起听服务器切歌、本地慢几秒），也算完整播放
 constexpr qint64 kRecoverMaxAgeMs = 24 * 3600 * 1000; // 上次没结束的播放过了这么久就不再补发
 // 酷狗的「登录状态与平台不一致」错误码：标准版登录的账号不能走概念版的增量同步
 constexpr int    kErrPlatformMismatch = 20018;
@@ -185,6 +186,12 @@ void ListenTimeReporter::onTick()
     // 正在听的这首定时记一次进度：闪退时最多丢这么久
     if (m_counting && nowMs() - m_lastOpenSave >= kOpenSaveMs)
         saveOpenSession();
+    // 记下本地播放位置：一起听是服务器切歌，切过来时播放器的进度已经被重置，只能靠提前采样判断是否其实已经听到末尾
+    if (m_counting && m_session)
+    {
+        m_session->lastPosMs = m_pm->playerPosition();
+        m_session->lastDurMs = m_pm->playerDuration();
+    }
     pump();
 }
 
@@ -326,7 +333,12 @@ void ListenTimeReporter::endSession(bool naturalEnd)
     report.mxid       = session.mxid;
     report.durationMs = session.playedMs;
     report.unsyncedMs = session.playedMs - session.syncedMs;
-    report.state      = naturalEnd ? QStringLiteral("完整播放") : QStringLiteral("中断播放");
+    // 本地播到了末尾，或者被切走时离末尾已经不到 kCompleteTailMs：都算完整播放
+    const bool heardToEnd = session.lastDurMs > 0 && session.lastDurMs - session.lastPosMs <= kCompleteTailMs;
+    report.state      = (naturalEnd || heardToEnd) ? QStringLiteral("完整播放") : QStringLiteral("中断播放");
+    if (!naturalEnd && heardToEnd)
+        qDebug().noquote() << QStringLiteral("[ListenTime] 切歌时离末尾只剩 %1 毫秒，按完整播放上报")
+                                  .arg(session.lastDurMs - session.lastPosMs);
     m_report          = report;
     pump();
 }
