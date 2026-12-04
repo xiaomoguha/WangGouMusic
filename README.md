@@ -145,7 +145,7 @@ WangGouMusic/
 │   ├── mvmanager.*             # MV
 │   ├── historymanager.*        # 听歌历史（本地 + 云端）
 │   ├── listentimereporter.*    # 听歌时长上报（向酷狗上报播放事件）
-│   ├── taskbarlyrics*          # 任务栏歌词（_win.cpp 为 Windows 实现）
+│   ├── taskbarlyrics*          # 任务栏/菜单栏歌词（_win.cpp 挂进 Windows 任务栏；_mac.mm 放进 macOS 菜单栏）
 │   ├── songcomments.*          # 歌曲评论
 │   ├── usermanager.*           # 用户登录 / Token 管理
 │   ├── serveradminmanager.*    # 服务器共享 Token 管理

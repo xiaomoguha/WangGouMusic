@@ -95,7 +95,10 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
             PROPERTIES LANGUAGE OBJCXX)
         target_sources(WangGouMusic PRIVATE CPPSrc/macoswindow.mm CPPSrc/macoswindow.h
                         CPPSrc/NowPlayingMediaController.mm CPPSrc/NowPlayingMediaController.h
-                        CPPSrc/mactrayitem.mm CPPSrc/mactrayitem.h)
+                        CPPSrc/mactrayitem.mm CPPSrc/mactrayitem.h
+                        CPPSrc/taskbarlyrics_mac.mm)
+        # 菜单栏歌词：状态项和歌词视图是 ObjC 对象 + block，只这个文件按 ARC 编译（其它 .mm 不动）
+        set_source_files_properties(CPPSrc/taskbarlyrics_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
         set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/cmake_wanggou.icns PROPERTIES
             MACOSX_PACKAGE_LOCATION Resources)
         target_sources(WangGouMusic PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cmake_wanggou.icns)
@@ -131,7 +134,8 @@ if(APPLE)
     find_library(COREAUDIO_FRAMEWORK CoreAudio)
     find_library(COREIMAGE_FRAMEWORK CoreImage)
     find_library(USERNOTIFICATIONS_FRAMEWORK UserNotifications)
-    target_link_libraries(WangGouMusic PRIVATE ${COCOA_FRAMEWORK} ${MEDIAPLAYER_FRAMEWORK} ${COREAUDIO_FRAMEWORK} ${COREIMAGE_FRAMEWORK} ${USERNOTIFICATIONS_FRAMEWORK})
+    find_library(CORETEXT_FRAMEWORK CoreText) # 菜单栏歌词用 CoreText 排版（AppKit 不带它）
+    target_link_libraries(WangGouMusic PRIVATE ${COCOA_FRAMEWORK} ${MEDIAPLAYER_FRAMEWORK} ${COREAUDIO_FRAMEWORK} ${COREIMAGE_FRAMEWORK} ${USERNOTIFICATIONS_FRAMEWORK} ${CORETEXT_FRAMEWORK})
 
     # QWindowKit：mac 主窗口用真原生 traffic lights（系统级悬停图案 + 动作），
     # 内容铺满到标题栏下方（无透明带）。静态库，仅 mac 链接；Windows 构建不触及。

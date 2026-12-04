@@ -281,7 +281,7 @@ int main(int argc, char *argv[])
     LyricsConfigManager lyricsConfig;
     AppUpdater appUpdater;
     ProxyManager proxyManager;   // 进程级代理（构造即 apply，须早于 engine.load 与任何网络请求）
-    // 任务栏歌词（Windows；窗口跑在自己的线程里）。要放在 lyricsConfig 之后创建，析构时先于它结束
+    // 任务栏歌词（Windows 挂进任务栏、窗口跑在自己的线程里；macOS 放在系统菜单栏、主线程）。要放在 lyricsConfig 之后创建，析构时先于它结束
     std::unique_ptr<TaskbarLyrics> taskbarLyrics;
     if (!mobileMode)
         taskbarLyrics = std::make_unique<TaskbarLyrics>(&playlistmanager, &lyricsConfig, &websocket);

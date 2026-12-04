@@ -1363,8 +1363,8 @@ Rectangle {
                     contentItem: Column {
                         spacing: 2
                         Repeater {
-                            // 任务栏歌词只在当前任务栏能显示时才列出来
-                            model: (!!taskbarLyrics && taskbarLyrics.available) ? ["桌面歌词", "任务栏歌词"] : ["桌面歌词"]
+                            // 任务栏歌词只在当前任务栏能显示时才列出来（macOS 上它叫菜单栏歌词）
+                            model: (!!taskbarLyrics && taskbarLyrics.available) ? ["桌面歌词", Qt.platform.os === "osx" ? "菜单栏歌词" : "任务栏歌词"] : ["桌面歌词"]
                             Item {
                                 id: lyricMenuRow
                                 readonly property bool on: !!lyricsConfig && (index === 0 ? lyricsConfig.enabled : lyricsConfig.taskbarEnabled)

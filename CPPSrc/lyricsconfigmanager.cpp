@@ -75,6 +75,7 @@ void LyricsConfigManager::saveConfig()
     config["jumpEnabled"] = m_jumpEnabled;
     config["taskbarEnabled"]  = m_taskbarEnabled;
     config["taskbarAlign"]    = m_taskbarAlign;
+    config["taskbarAlignMigrated"] = true; // 见 loadConfig 里的一次性迁移
     config["taskbarFontSize"] = m_taskbarFontSize;
     config["taskbarColor"]    = m_taskbarColor;
 
@@ -153,6 +154,13 @@ void LyricsConfigManager::loadConfig()
         m_taskbarFontSize = config["taskbarFontSize"].toInt(m_taskbarFontSize);
         m_taskbarColor    = config["taskbarColor"].toString(m_taskbarColor);
 
+#ifdef Q_OS_MAC
+        // macOS 上菜单栏歌词贴着左边的托盘图标，默认靠左。旧配置里存的 0 是 Windows 的默认值被自动保存下来的，不是用户选的：
+        // 第一次在 mac 上读到时换成 mac 的默认值（打上标记），之后用户在设置里选什么就尊重什么
+        if (!config.contains("taskbarAlignMigrated"))
+            m_taskbarAlign = defaultTaskbarAlign();
+#endif
+
         qDebug() << "歌词配置已加载:" << filePath;
         emit configChanged();
     }
@@ -182,7 +190,7 @@ void LyricsConfigManager::resetToDefaults()
     m_starColor.clear();
     m_jumpEnabled = true;
     m_taskbarEnabled  = true; // 任务栏歌词开关（和桌面歌词一样默认打开）
-    m_taskbarAlign    = 0;
+    m_taskbarAlign    = defaultTaskbarAlign();
     m_taskbarFontSize = 14;
     m_taskbarColor.clear(); // 空 = 跟随封面取色
 

@@ -166,6 +166,16 @@ private:
     QString getConfigFilePath();
     void ensureConfigDirExists();
 
+    // 任务栏歌词位置的默认值：Windows 任务栏上贴着时钟（靠右）；macOS 菜单栏里托盘图标在歌词左边，贴着它（靠左）
+    static int defaultTaskbarAlign()
+    {
+#ifdef Q_OS_MAC
+        return 1;
+#else
+        return 0;
+#endif
+    }
+
     // 横向模式默认值
     int m_horizontalX;
     int m_horizontalY;
@@ -186,7 +196,7 @@ private:
     QString m_starColor;       // 跳跃歌词(星星+拖尾)颜色，空 = 跟随主题
     bool m_jumpEnabled = true; // 跳跃歌词开关（关=普通刷过，无压扁无星星）
     bool m_taskbarEnabled   = true;  // 任务栏歌词开关
-    int m_taskbarAlign      = 0;     // 任务栏歌词位置：0 靠右 / 1 靠左 / 2 居中
+    int m_taskbarAlign      = defaultTaskbarAlign(); // 任务栏歌词位置：0 靠右 / 1 靠左 / 2 居中
     int m_taskbarFontSize   = 14;    // 任务栏歌词字号
     QString m_taskbarColor;          // 任务栏歌词已唱部分的颜色，空 = 跟随歌曲封面取色
 

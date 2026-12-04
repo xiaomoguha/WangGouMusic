@@ -15,8 +15,10 @@
 #include <QVariantList>
 #include <QVector>
 
-#ifdef Q_OS_WIN
+#if WGM_TASKBAR_LYRICS
 #include <algorithm>
+#endif
+#ifdef Q_OS_WIN
 #include <cstring>
 #endif
 
@@ -116,6 +118,8 @@ TaskbarLyrics::TaskbarLyrics(PlaylistManager *pm, LyricsConfigManager *config, W
     m_statusTimer = new QTimer(this);
     m_statusTimer->setInterval(kStatusIntervalMs);
     connect(m_statusTimer, &QTimer::timeout, this, &TaskbarLyrics::checkStatus);
+#endif
+#if WGM_TASKBAR_LYRICS
     connect(m_pm, &PlaylistManager::playlist_typeChanged, this, &TaskbarLyrics::onModeChanged);
 #endif
     applyConfig();
@@ -123,9 +127,9 @@ TaskbarLyrics::TaskbarLyrics(PlaylistManager *pm, LyricsConfigManager *config, W
 
 TaskbarLyrics::~TaskbarLyrics()
 {
-#ifdef Q_OS_WIN
-    // 先停线程再放手：线程退出前窗口还挂在任务栏上
-    m_worker.reset();
+#if WGM_TASKBAR_LYRICS
+    // Windows 先停线程再放手：线程退出前窗口还挂在任务栏上；macOS 在析构里把状态项从菜单栏移除
+    m_backend.reset();
 #endif
     if (m_pm)
         m_pm->setTaskbarLyricsActive(false);
@@ -133,7 +137,7 @@ TaskbarLyrics::~TaskbarLyrics()
 
 bool TaskbarLyrics::isSupported() const
 {
-#ifdef Q_OS_WIN
+#if WGM_TASKBAR_LYRICS
     return true;
 #else
     return false;
@@ -157,28 +161,32 @@ void TaskbarLyrics::setUnsupported(bool bad)
 
 void TaskbarLyrics::applyConfig()
 {
-#ifdef Q_OS_WIN
+#if WGM_TASKBAR_LYRICS
     if (!m_pm || !m_config)
         return;
     if (!m_config->taskbarEnabled())
     {
-        m_worker.reset();
+        m_backend.reset();
+#ifdef Q_OS_WIN
         m_statusTimer->stop();
+#endif
         setUnsupported(false); // 下次打开重新判断
         m_pm->setTaskbarLyricsActive(false);
         return;
     }
-    if (!m_worker)
+    if (!m_backend)
     {
-        m_worker = std::make_unique<TaskbarLyricsWorker>();
+        m_backend = std::make_unique<TaskbarLyricsBackend>();
         setupWorker();
+#ifdef Q_OS_WIN
         m_statusTimer->start();
+#endif
         setUnsupported(false);
     }
 
     applyStyle();
-    m_worker->setEnabled(true);
-    m_forceLine = true; // 工作线程可能刚建好，得把当前这一行重新推一次
+    m_backend->setEnabled(true);
+    m_forceLine = true; // 后端可能刚建好，得把当前这一行重新推一次
     pushLine();
 #else
     if (m_pm)
@@ -188,8 +196,8 @@ void TaskbarLyrics::applyConfig()
 
 void TaskbarLyrics::applyStyle()
 {
-#ifdef Q_OS_WIN
-    if (!m_worker || !m_pm || !m_config)
+#if WGM_TASKBAR_LYRICS
+    if (!m_backend || !m_pm || !m_config)
         return;
 
     TaskbarLyricsStyle style;
@@ -204,15 +212,15 @@ void TaskbarLyrics::applyStyle()
     // 任务栏底色是深的：封面取出来的颜色太暗就看不清，往亮里提一点
     if (sung.lightnessF() < 0.45)
         sung = sung.lighter(qBound(100, qRound(100.0 * 0.5 / qMax<qreal>(sung.lightnessF(), 0.05)), 600));
-    // 0x00BBGGRR
+    // 0x00RRGGBB（Windows 的 ColorOf 和 macOS 的 ColorOfRgb 都按这个解）
     style.sung = static_cast<unsigned long>((sung.red() << 16) | (sung.green() << 8) | sung.blue());
-    m_worker->setStyle(style);
+    m_backend->setStyle(style);
 #endif
 }
 
 void TaskbarLyrics::onCoverColorChanged()
 {
-#ifdef Q_OS_WIN
+#if WGM_TASKBAR_LYRICS
     if (m_config && m_config->taskbarColor().isEmpty())
         applyStyle(); // 只有「跟封面取色」时才跟着换
 #endif
@@ -220,34 +228,36 @@ void TaskbarLyrics::onCoverColorChanged()
 
 void TaskbarLyrics::checkStatus()
 {
-#ifdef Q_OS_WIN
-    if (m_worker)
-        setUnsupported(m_worker->isUnsupported());
+#if WGM_TASKBAR_LYRICS
+    if (m_backend)
+        setUnsupported(m_backend->isUnsupported());
 #endif
 }
 
-// 下面三个函数只在 Windows 上有声明（头文件里在 Q_OS_WIN 里），定义也要包起来，否则 macOS 编译不过
-#ifdef Q_OS_WIN
+// 下面三个函数只在有原生实现的平台上有声明（头文件里在 WGM_TASKBAR_LYRICS 里），定义也要包起来，否则其它平台编译不过
+#if WGM_TASKBAR_LYRICS
 void TaskbarLyrics::setupWorker()
 {
-    if (!m_worker)
+    if (!m_backend)
         return;
-    m_worker->setCommandHandler([this](TaskbarLyricsCommand cmd) {
-        // 这是在工作线程里被调用的：播放器只能在主线程碰，转回主线程再执行
+    m_backend->setCommandHandler([this](TaskbarLyricsCommand cmd) {
+        // Windows 上这是在工作线程里被调用的：播放器只能在主线程碰，转回主线程再执行（macOS 本来就在主线程，转一次也无妨）
         QMetaObject::invokeMethod(this, [this, cmd]() { runCommand(cmd); }, Qt::QueuedConnection);
     });
+#ifdef Q_OS_WIN
     const LogoPixels &logo = appLogo();
     if (logo.w > 0 && logo.h > 0)
-        m_worker->setLogo(logo.bgra.data(), logo.w, logo.h);
-    // 刚建好的线程还不知道现在是什么模式
-    m_worker->setPrevEnabled(m_pm && m_pm->property("type").toInt() != 1);
+        m_backend->setLogo(logo.bgra.data(), logo.w, logo.h);
+#endif
+    // 刚建好的后端还不知道现在是什么模式
+    m_backend->setPrevEnabled(m_pm && m_pm->property("type").toInt() != 1);
 }
 
 void TaskbarLyrics::onModeChanged()
 {
     // 和底栏一致：一起听（type == 1）没有上一曲
-    if (m_worker && m_pm)
-        m_worker->setPrevEnabled(m_pm->property("type").toInt() != 1);
+    if (m_backend && m_pm)
+        m_backend->setPrevEnabled(m_pm->property("type").toInt() != 1);
 }
 
 void TaskbarLyrics::runCommand(TaskbarLyricsCommand cmd)
@@ -281,15 +291,24 @@ void TaskbarLyrics::runCommand(TaskbarLyricsCommand cmd)
         break;
     }
 }
-#endif // Q_OS_WIN
+#endif // WGM_TASKBAR_LYRICS
 
 void TaskbarLyrics::pushLine()
 {
-#ifdef Q_OS_WIN
-    if (!m_worker || !m_pm)
+#if WGM_TASKBAR_LYRICS
+    if (!m_backend || !m_pm)
         return;
     const QString line = m_pm->getcurrlyric();
     const bool hasLine = !line.isEmpty() && line != QStringLiteral("暂无歌词");
+
+    // Windows 的后端收 wstring（DirectWrite），macOS 收 QString（转 NSString 给 CoreText）；高亮单位的位置两边都是 UTF-16 码元
+    const auto pushText = [this](const QString &t, const std::vector<unsigned int> &s) {
+#ifdef Q_OS_WIN
+        m_backend->setLine(t.toStdWString(), s);
+#else
+        m_backend->setLine(t, s);
+#endif
+    };
 
     if (hasLine && (m_forceLine || line != m_lastLine))
     {
@@ -313,12 +332,12 @@ void TaskbarLyrics::pushLine()
             starts.push_back(0);
         }
         starts.push_back(static_cast<unsigned int>(text.size()));
-        m_worker->setLine(text.toStdWString(), starts);
+        pushText(text, starts);
     }
     else if (!hasLine && m_hasLine)
     {
         m_lastLine.clear();
-        m_worker->setLine(std::wstring(), std::vector<unsigned int>());
+        pushText(QString(), std::vector<unsigned int>());
     }
     else if (!hasLine)
     {
@@ -328,10 +347,10 @@ void TaskbarLyrics::pushLine()
     m_hasLine = hasLine;
     // 有歌词可显示（并且这个任务栏确实能显示）时，让逐字进度保持 60Hz 刷新
     m_pm->setTaskbarLyricsActive(hasLine && !m_unsupported);
-    m_worker->setProgress(m_pm->lyricCharIndexget(), m_pm->lyricCharProgressget());
-    m_worker->setPlaying(hasLine && !m_pm->isPaused());
+    m_backend->setProgress(m_pm->lyricCharIndexget(), m_pm->lyricCharProgressget());
+    m_backend->setPlaying(hasLine && !m_pm->isPaused());
     // 播放暂停按钮画的是「暂停」还是「播放」，只看播放器本身，和有没有歌词无关
-    m_worker->setPaused(m_pm->isPaused());
+    m_backend->setPaused(m_pm->isPaused());
 #else
     return;
 #endif

@@ -798,9 +798,13 @@ Rectangle {
                 }
             }
 
-            // ===== 任务栏歌词 section（仅 Windows 且任务栏是 Win10 样式时有） =====
+            // ===== 任务栏歌词 section（Windows 挂在任务栏上；macOS 在系统菜单栏里，叫「菜单栏歌词」） =====
             Rectangle {
                 id: taskbarLyricsSection
+                // macOS 上状态项本身在菜单栏上的位置由系统排（可 ⌘ 拖动）；「位置」指的是歌词在状态项里靠哪边，
+                // 默认靠左 = 贴着左边的托盘图标
+                readonly property bool isMac: Qt.platform.os === "osx"
+                readonly property string lyricsName: isMac ? "菜单栏歌词" : "任务栏歌词"
                 width: parent.width
                 height: taskbarLyricsCol.implicitHeight + 48
                 radius: AppTheme.radiusLarge
@@ -823,7 +827,7 @@ Rectangle {
                     anchors.margins: 24
                     spacing: 16
 
-                    SectionTitle { text: "任务栏歌词" }
+                    SectionTitle { text: taskbarLyricsSection.lyricsName }
 
                     // 开关
                     Item {
@@ -834,14 +838,16 @@ Rectangle {
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 3
                             Text {
-                                text: "在任务栏显示歌词"
+                                text: taskbarLyricsSection.isMac ? "在菜单栏显示歌词" : "在任务栏显示歌词"
                                 color: taskbarSwitch._on ? AppTheme.textPrimary : AppTheme.textSecondary
                                 font.pixelSize: AppTheme.fontSizeBodyLg
                                 font.family: AppTheme.fontFamily
                                 Behavior on color { ColorAnimation { duration: AppTheme.animFast } }
                             }
                             Text {
-                                text: "显示在任务栏空白处，位置自动避开任务栏上的其它内容"
+                                text: taskbarLyricsSection.isMac
+                                      ? "显示在系统菜单栏，鼠标放上去可切歌、暂停；菜单栏空间不足时系统会暂时隐藏它"
+                                      : "显示在任务栏空白处，位置自动避开任务栏上的其它内容"
                                 color: AppTheme.textMuted
                                 font.pixelSize: AppTheme.fontSizeCaption
                                 font.family: AppTheme.fontFamily
@@ -880,9 +886,9 @@ Rectangle {
                         }
                     }
 
-                    SoftDivider {}
+                    SoftDivider { }
 
-                    // 位置：靠右 / 居中 / 靠左
+                    // 位置：靠右 / 居中 / 靠左（macOS 默认靠左，贴着托盘图标）
                     Item {
                         width: parent.width
                         height: 30
